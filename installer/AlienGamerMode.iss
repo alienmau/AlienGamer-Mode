@@ -1,5 +1,5 @@
 ﻿#define MyAppName "AlienGamer Mode"
-#define MyAppVersion "1.9.0"
+#define MyAppVersion "1.9.1"
 #define MyAppPublisher "Alienmau"
 
 [Setup]

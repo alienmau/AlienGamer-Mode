@@ -10,6 +10,7 @@ Import-Module (Join-Path $PSScriptRoot 'AlienGamer.MobileTls.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.SharedTimer.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.TimerHttp.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.TimerAlarm.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'AlienGamer.HttpSecurity.psm1') -Force
 $culture = [Globalization.CultureInfo]::InvariantCulture
 if (-not (Test-Path $ProfilePath)) { throw "No existe el perfil resuelto: $ProfilePath" }
 $profile = Get-Content -LiteralPath $ProfilePath -Raw | ConvertFrom-Json
@@ -39,7 +40,19 @@ function Limit-Reading([double]$Value, [double]$Minimum, [double]$Maximum, [doub
     return $Value
 }
 
+$sensorSampleClock=[Diagnostics.Stopwatch]::StartNew()
+$sensorCachedStatus=$null
+function Copy-AGSensorStatus($Status) {
+    # Mobile adds RAM/timer/permission fields. Do not let these contaminate the
+    # shared sensor snapshot subsequently served to desktop/recorder clients.
+    $copy=[ordered]@{}
+    foreach($key in $Status.Keys){$copy[$key]=$Status[$key]}
+    return $copy
+}
 function Get-AlienGamerStatus {
+    # Rendering may be 10 FPS and several clients may poll independently; the
+    # HWiNFO inventory is sampled at most once per second across this bridge.
+    if($script:sensorCachedStatus-and$script:sensorSampleClock.ElapsedMilliseconds-lt1000){return (Copy-AGSensorStatus $script:sensorCachedStatus)}
     $inventory = try { @(Get-HWiNFOInventory) } catch { @() }
     $byKey = @{}
     foreach ($reading in $inventory) { $byKey[[string]$reading.Key] = $reading }
@@ -69,7 +82,7 @@ function Get-AlienGamerStatus {
     $gpuThermal = Limit-Reading (Get-ReadingValue $byKey $m.gpuThermal $missing) 0 1 $missing
     $cpuPower = Limit-Reading (Get-ReadingValue $byKey $m.cpuPower $missing) 0 1 $missing
     $gpuPower = Limit-Reading (Get-ReadingValue $byKey $m.gpuPower $missing) 0 1 $missing
-    return [ordered]@{
+    $result=[ordered]@{
         timestamp = (Get-Date).ToString('o')
         source = if($inventory.Count){'HWiNFO Shared Memory'}else{'Unavailable'}
         gpuTemperature = $gpuTemperature
@@ -88,6 +101,9 @@ function Get-AlienGamerStatus {
         cpuPower = $cpuPower
         gpuPower = $gpuPower
     }
+    $script:sensorCachedStatus=$result
+    $script:sensorSampleClock.Restart()
+    return (Copy-AGSensorStatus $result)
 }
 
 function ConvertTo-Pipe($Status) {
@@ -103,7 +119,8 @@ function ConvertTo-Pipe($Status) {
 function Send-Response($Stream, [int]$Code, [string]$ContentType, [string]$Body) {
     $payload = [Text.Encoding]::UTF8.GetBytes($Body)
     $reason = switch($Code){200{'OK'};400{'Bad Request'};403{'Forbidden'};409{'Conflict'};503{'Service Unavailable'};default{'Not Found'}}
-    $headers = "HTTP/1.1 $Code $reason`r`nContent-Type: $ContentType; charset=utf-8`r`nCache-Control: no-store, no-cache`r`nReferrer-Policy: no-referrer`r`nX-Content-Type-Options: nosniff`r`nContent-Security-Policy: default-src 'self'; connect-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline'; img-src 'self' data:; base-uri 'none'; frame-ancestors 'none'`r`nContent-Length: $($payload.Length)`r`nConnection: close`r`n`r`n"
+    $policy=Get-AGContentSecurityPolicy $ContentType $Body
+    $headers = "HTTP/1.1 $Code $reason`r`nContent-Type: $ContentType; charset=utf-8`r`nCache-Control: no-store, no-cache`r`nReferrer-Policy: no-referrer`r`nX-Content-Type-Options: nosniff`r`nContent-Security-Policy: $policy`r`nContent-Length: $($payload.Length)`r`nConnection: close`r`n`r`n"
     $headerBytes = [Text.Encoding]::ASCII.GetBytes($headers)
     $Stream.Write($headerBytes, 0, $headerBytes.Length)
     $Stream.Write($payload, 0, $payload.Length)
@@ -252,6 +269,8 @@ try {
                 $stream=$tlsStream
             }
             $request=Read-AGHttpRequest $stream
+            $hostAllowed=if($isMobile){Test-AGHttpHost $request $mobileBinding.ip $mobilePort}else{Test-AGHttpHost $request '127.0.0.1' $Port -Loopback}
+            if(-not$hostAllowed){Send-Response $stream 403 'text/plain' 'Forbidden';continue}
             $path=$request.Path
             if($isMobile){
                 $remote=[Net.IPAddress]$client.Client.RemoteEndPoint.Address
@@ -303,6 +322,11 @@ try {
                     $status.timerControl=[bool]($mobileTls-and$settings.allowTimerControl-eq$true-and'timer'-in@($settings.modules))
                     Send-Response $stream 200 'application/json' ($status|ConvertTo-Json -Depth 6 -Compress)
                 }else{Send-Response $stream 404 'text/plain' 'Not found'}
+                continue
+            }
+            if($path-eq'/health'){
+                # Liveness is not a sensor sample; avoid touching HWiNFO here.
+                Send-Response $stream 200 'application/json' (([ordered]@{ok=$true;port=$Port;coreCount=@($profile.cores).Count;timestamp=(Get-Date).ToString('o')})|ConvertTo-Json -Compress)
                 continue
             }
             try {

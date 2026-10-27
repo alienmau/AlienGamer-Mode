@@ -6,7 +6,7 @@
 
 AlienGamer Mode combines Rainmeter and HWiNFO to display sensors, customize each screen and record performance events. It runs locally without telemetry and never presents missing sensors as real zero readings.
 
-**Current version: 1.9.0** · [Download installer](https://github.com/alienmau/AlienGamer-Mode/releases/latest) · [Release notes](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
+**Current version: 1.9.1** · [Download installer](https://github.com/alienmau/AlienGamer-Mode/releases/latest) · [Release notes](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
 
 [![Latest release](https://img.shields.io/github/v/release/alienmau/AlienGamer-Mode?style=for-the-badge&color=ff7a00)](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/alienmau/AlienGamer-Mode/total?style=for-the-badge&color=22d3ee)](https://github.com/alienmau/AlienGamer-Mode/releases)

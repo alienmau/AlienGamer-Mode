@@ -18,6 +18,7 @@ $sourceRoot = Join-Path $packageRoot 'src'
 Import-Module (Join-Path $sourceRoot 'AlienGamer.Localization.psm1') -Force
 Import-Module (Join-Path $sourceRoot 'AlienGamer.UI.psm1') -Force
 Import-Module (Join-Path $sourceRoot 'AlienGamer.Output.psm1') -Force
+Import-Module (Join-Path $sourceRoot 'AlienGamer.InstallationSecurity.psm1') -Force
 $Language = Resolve-AGLanguage $Language
 $ui = Get-AGTranslations -Language $Language -LocalesRoot (Join-Path $sourceRoot 'locales')
 function T([string]$Path) { return Get-AGText -Translations $ui -Path $Path }
@@ -296,6 +297,9 @@ $installButton.Add_Click({
         }
         $legacyBackup = Backup-And-RemovePreviousEditions
         New-Item -ItemType Directory -Path $installRoot,$dataRoot -Force | Out-Null
+        # Program files are immutable to standard users; writable state stays
+        # in LocalAppData, separate from the elevated sensor task executable.
+        Protect-AGInstallation -Path (Split-Path -Parent $installRoot)
         Copy-Item -Path (Join-Path $sourceRoot '*') -Destination $installRoot -Recurse -Force
         $installedAssets = Join-Path $installRoot 'assets'
         New-Item -ItemType Directory -Path $installedAssets -Force | Out-Null
@@ -306,6 +310,7 @@ $installButton.Add_Click({
         Copy-Item -LiteralPath (Join-Path $packageRoot 'README.md') -Destination (Join-Path $installRoot 'README.md') -Force
         Copy-Item -LiteralPath (Join-Path $packageRoot 'README.en.md') -Destination (Join-Path $installRoot 'README.en.md') -Force
         Copy-Item -LiteralPath $defaultConfig -Destination (Join-Path $installRoot 'AlienGamerMode.default.json') -Force
+        Protect-AGInstallation -Path (Split-Path -Parent $installRoot)
         $configPath = Join-Path $dataRoot 'AlienGamerMode.json'
         # Durante la estabilizacion del editor 1.5 cada instalacion empieza con
         # una configuracion visual limpia. El respaldo anterior queda fuera del

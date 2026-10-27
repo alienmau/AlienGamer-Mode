@@ -7,6 +7,7 @@
     [string]$ExportScreenshotPath,
     [switch]$UiTest,
     [string]$MobileProbeResultPath,
+    [string]$ReadyPath,
     [switch]$OpenMobileSetup
 )
 $ErrorActionPreference='Stop'
@@ -35,6 +36,12 @@ $language=Resolve-AGLanguage ([string]$config.language)
 $ui=Get-AGTranslations -Language $language
 function T([string]$Name){Get-AGText -Translations $ui -Path ('layoutEditor.'+$Name)}
 $script:editorConfigFile=[IO.Path]::GetFullPath($ConfigPath)
+$script:editorReadyFile=$null
+if($ReadyPath){
+    $readyFile=[IO.Path]::GetFullPath($ReadyPath)
+    if((Split-Path -Leaf $readyFile)-notmatch'^layout-editor-ready-[0-9a-f]{32}\.json$'-or[IO.Path]::GetFullPath((Split-Path -Parent $readyFile))-ne(Split-Path -Parent $script:editorConfigFile)){throw 'Invalid editor readiness path.'}
+    $script:editorReadyFile=$readyFile
+}
 $script:editorErrorPath=Join-Path (Split-Path -Parent $script:editorConfigFile) 'layout-editor.error.log'
 $script:editorTracePath=Join-Path (Split-Path -Parent $script:editorConfigFile) 'layout-editor.trace.log'
 function Write-EditorTrace([string]$Message){
@@ -504,16 +511,18 @@ function Save-Configuration {
         $header=Get-Module $view 'header';if($header){$header.visible=$true}
         if($view.enabled){$issue=Get-GeometryIssue $view;if($issue){throw ((T 'invalidPlacement')+' ['+$issue+']')}}
     }
-    if($config.PSObject.Properties['displayViews']){$config.displayViews=[object[]]$views.ToArray()}else{$config|Add-Member NoteProperty displayViews ([object[]]$views.ToArray())}
-    # Mobile access is saved independently by its dialog/wizard. Never replace
-    # a newer token or TLS preference with the main editor's older snapshot.
+    # This editor owns displayViews, not hardware/language/mobile preferences.
+    # Rebase its changes on disk so returning from another settings dialog does
+    # not silently restore the older configuration captured when we opened.
+    # A failed read/parse must abort before writing anything.
     $latest=Get-Content -LiteralPath $ConfigPath -Raw -Encoding UTF8|ConvertFrom-Json
-    if($latest.PSObject.Properties['mobileView']){Set-Property $config 'mobileView' $latest.mobileView}
-    elseif($config.PSObject.Properties['mobileView']){$config.PSObject.Properties.Remove('mobileView')}
-    $config.schemaVersion=3;$json=$config|ConvertTo-Json -Depth 24;$utf8=New-Object Text.UTF8Encoding($false)
+    Set-Property $latest 'displayViews' ([object[]]$views.ToArray())
+    Set-Property $latest 'schemaVersion' 3
+    $json=$latest|ConvertTo-Json -Depth 24;$utf8=New-Object Text.UTF8Encoding($false)
     $temporary="$ConfigPath.layout-$PID.tmp"
     [IO.File]::WriteAllText($temporary,$json,$utf8)
     Move-Item -LiteralPath $temporary -Destination $ConfigPath -Force
+    $script:config=$latest
     Write-EditorTrace ('SAVE written '+$ConfigPath)
 }
 
@@ -746,6 +755,11 @@ $threadExceptionHandler=[Threading.ThreadExceptionEventHandler]{param($sender,$e
     (Show-AGMessage -Text ((T 'saveError')+"`r`n"+$detail) -Icon Error -English:($script:language -eq 'en-US'))|Out-Null
 }
 [Windows.Forms.Application]::add_ThreadException($threadExceptionHandler)
+$form.Add_Shown({
+    if($script:editorReadyFile){
+        try{[IO.File]::WriteAllText($script:editorReadyFile,((@{processId=$PID;ready=$true}|ConvertTo-Json -Compress)),(New-Object Text.UTF8Encoding($false)))}catch{Write-EditorError $_}
+    }
+})
 try{
     Write-EditorTrace 'EDITOR dialog open'
     if($OpenMobileSetup){

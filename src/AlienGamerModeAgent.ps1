@@ -1,4 +1,4 @@
-﻿param([switch]$Activate,[switch]$OpenLayoutEditor,[switch]$OpenMobileSetup)
+﻿param([switch]$Activate,[switch]$OpenLayoutEditor,[switch]$OpenMobileSetup,[switch]$ResumeSession)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -40,7 +40,7 @@ if (-not (Test-Path $dataRoot)) { New-Item -ItemType Directory -Path $dataRoot -
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.SharedTimer.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.TimerAlarm.psm1') -Force
 # A real app launch prepares the saved duration; screen refreshes never reset it.
-[void](Invoke-AGSharedTimer -Directory $dataRoot -Action reset)
+if(-not$ResumeSession){[void](Invoke-AGSharedTimer -Directory $dataRoot -Action reset)}
 
 function Write-AgentLog([string]$Message) {
     "$(Get-Date -Format o) $Message" | Add-Content -LiteralPath $logPath -Encoding UTF8
@@ -346,6 +346,17 @@ function Show-HardwareSettings {
     }
 }
 
+function Clear-LayoutEditorReadyState {
+    $path=$script:layoutEditorReadyPath
+    if($path){
+        try{
+            if((Split-Path -Leaf $path)-match'^layout-editor-ready-[0-9a-f]{32}\.json$'-and[IO.Path]::GetFullPath((Split-Path -Parent $path))-eq[IO.Path]::GetFullPath($dataRoot)){
+                Remove-Item -LiteralPath $path -Force -ErrorAction SilentlyContinue
+            }
+        }catch{Write-AgentDiagnostic ('EDITOR readiness cleanup skipped: '+$_.Exception.Message)}
+    }
+    $script:layoutEditorReadyPath=$null;$script:layoutEditorHasShownWindow=$false
+}
 function Show-DisplayLayoutEditor([switch]$MobileSetup) {
     try{
         if($script:layoutEditorProcess -and -not $script:layoutEditorProcess.HasExited){
@@ -353,7 +364,10 @@ function Show-DisplayLayoutEditor([switch]$MobileSetup) {
             return
         }
         & (Join-Path $appRoot 'Discover-AlienGamerHardware.ps1') -OutputPath $discoveryPath -AllowMissingHWiNFO|Out-Null
+        $script:layoutEditorHasShownWindow=$false
+        $script:layoutEditorReadyPath=Join-Path $dataRoot ('layout-editor-ready-'+[guid]::NewGuid().ToString('N')+'.json')
         $arguments="-NoProfile -STA -ExecutionPolicy Bypass -File `"$(Join-Path $appRoot 'Show-AlienGamerLayoutEditor.ps1')`" -ConfigPath `"$configPath`" -DiscoveryPath `"$discoveryPath`" -HideConsole"
+        $arguments+=' -ReadyPath "'+$script:layoutEditorReadyPath+'"'
         if($MobileSetup){$arguments+=' -OpenMobileSetup'}
         $script:layoutEditorErrorPath=Join-Path $dataRoot 'layout-editor.error.log'
         ''|Set-Content -LiteralPath $script:layoutEditorErrorPath -Encoding UTF8
@@ -363,6 +377,7 @@ function Show-DisplayLayoutEditor([switch]$MobileSetup) {
         Write-AgentLog 'Editor multidisplay abierto sin bloquear la bandeja.'
     }catch{
         Write-AgentLog "No se pudo abrir el editor multidisplay: $($_.Exception.Message)"
+        Clear-LayoutEditorReadyState
         (Show-AGMessage -Text $_.Exception.Message -Icon Error -English:($script:language -eq 'en-US'))|Out-Null
     }
 }
@@ -374,19 +389,34 @@ function Complete-DisplayLayoutEditor {
     try{
         if(-not $process.HasExited){
             $process.Refresh()
+            if(-not$script:layoutEditorHasShownWindow){
+                if($process.MainWindowHandle-ne0){$script:layoutEditorHasShownWindow=$true}
+                elseif($script:layoutEditorReadyPath-and(Test-Path -LiteralPath $script:layoutEditorReadyPath)){
+                    try{
+                        $ready=Get-Content -LiteralPath $script:layoutEditorReadyPath -Raw|ConvertFrom-Json
+                        if($ready.processId-eq$process.Id-and$ready.ready-eq$true){$script:layoutEditorHasShownWindow=$true}
+                    }catch{} # An incomplete readiness write is retried next tick.
+                }
+            }
             # Una ventana que no logra publicarse nunca debe poder bloquear el menu.
             # La revision normal tarda menos de un segundo; se deja margen para equipos lentos.
-            if($script:layoutEditorStartedAt -and ((Get-Date)-$script:layoutEditorStartedAt).TotalSeconds -gt 12 -and $process.MainWindowHandle -eq 0){
+            # Startup-only watchdog: Save/Cancel closes the window before exit.
+            if(-not$script:layoutEditorHasShownWindow -and $script:layoutEditorStartedAt -and ((Get-Date)-$script:layoutEditorStartedAt).TotalSeconds -gt 12 -and $process.MainWindowHandle -eq 0){
                 Write-AgentLog 'El editor multidisplay no publico una ventana; se libero el menu para reintentar.'
                 Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-                [void]$process.WaitForExit(2000)
+                if(-not$process.WaitForExit(2000)){
+                    Write-AgentDiagnostic 'EDITOR startup termination still pending; retrying next tick.'
+                    return
+                }
             }else{return}
         }
         $stage='read-exit-code'
-        $process.WaitForExit() # Flush asynchronous stderr after the child has exited.
+        # Bound stderr flushing too: inherited pipe handles must not freeze the tray.
+        if(-not$process.WaitForExit(2000)){return}
         $exitCode=[int]$process.ExitCode
         $script:layoutEditorProcess=$null
         $script:layoutEditorStartedAt=$null
+        Clear-LayoutEditorReadyState
         if($script:displayLayoutItem){$script:displayLayoutItem.Enabled=$true}
         $stage='dispose-process'
         if($process){$process.Dispose()}
@@ -425,6 +455,7 @@ function Complete-DisplayLayoutEditor {
         if($script:displayLayoutItem){$script:displayLayoutItem.Enabled=$true}
         $script:layoutEditorProcess=$null
         $script:layoutEditorStartedAt=$null
+        Clear-LayoutEditorReadyState
         try{$process.Dispose()}catch{}
         (Show-AGMessage -Text "$($_.Exception.Message)`r`n`r`nEtapa: $stage" -Icon Error -English:($script:language -eq 'en-US'))|Out-Null
     }

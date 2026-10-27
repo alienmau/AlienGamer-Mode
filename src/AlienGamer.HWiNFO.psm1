@@ -20,6 +20,10 @@ function Get-HWiNFOInventory {
         try {
             $mutex = [Threading.Mutex]::OpenExisting('Global\HWiNFO_SM2_MUTEX')
             $locked = $mutex.WaitOne(750)
+        } catch [Threading.AbandonedMutexException] {
+            # WaitOne grants ownership even when reporting abandonment. Track
+            # it so finally releases the mutex instead of leaving it locked.
+            $locked = $true
         } catch { }
 
         $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting(
@@ -41,6 +45,13 @@ function Get-HWiNFOInventory {
         $readingCount = [BitConverter]::ToUInt32($header, 40)
         if ($sensorSize -lt 264 -or $readingSize -lt 316) {
             throw "Formato HWiNFO no reconocido (sensor=$sensorSize, lectura=$readingSize)."
+        }
+        # Validate all advertised sections before allocating a record buffer.
+        # Decimal arithmetic avoids overflow on malformed uint32 metadata.
+        $sensorEnd=[decimal]$sensorOffset+[decimal]$sensorSize*$sensorCount
+        $readingEnd=[decimal]$readingOffset+[decimal]$readingSize*$readingCount
+        if(($sensorCount-gt0-and$sensorOffset-lt48)-or($readingCount-gt0-and$readingOffset-lt48)-or$sensorEnd-gt$view.Capacity-or$readingEnd-gt$view.Capacity){
+            throw 'HWiNFO sections exceed shared-memory bounds.'
         }
 
         $sensors = @()

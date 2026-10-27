@@ -1,5 +1,34 @@
 # Próximas mejoras
 
+## Estado actual — 2026-10-24
+
+Versión publicada: **1.9.0**. El parche de mantenimiento se aplicó a la instalación de desarrollo el 2026-10-24 con consentimiento UAC; no se ha generado ni publicado otro instalador. Evidencia y resultados: [registro de mantenimiento](MAINTENANCE-2026-10-24.md) y [auditoría de seguridad](../security_best_practices_report.md).
+
+### Preparado y probado en esta revisión
+
+- Editor: corregida la carrera entre cierre de ventana y salida del proceso al guardar; watchdog sólo de arranque y esperas acotadas. Revisión ampliada: [matriz de 32 suites, HTTPS real y límites](FLOW-AUDIT-2026-10-25.md).
+- Conservación de configuración reciente al guardar el fondo/distribución, incluso sin pantalla física activa.
+- Muestra compartida de HWiNFO a un máximo de una por segundo, consulta de salud sin inventario y copia de respuesta independiente.
+- Liberación de mutex abandonado y comprobaciones de límites de memoria compartida; pruebas de recursos en fixtures aislados.
+- Solicitudes web acotadas, validación Host, scripts permitidos por hash y MP3 local compatible con CSP.
+- Recuperación móvil sin solicitudes acumuladas al fallar la conexión.
+- Recuperación del puente desde la sesión normal del usuario: corrige la discrepancia de configuración detectada tras el mantenimiento y valida el QR desde ese contexto, no desde las herramientas.
+- Protección de permisos aplicada y verificada con elevación en la instalación actual; falta instalación limpia/actualización completa.
+
+### Pendientes reales, por prioridad
+
+1. Revisar cierre/instalación/desinstalación: validar propiedad de procesos y PID antes de detenerlos; conservar cierre cooperativo y fallback acotado. Hay rutas heredadas que cierran HWiNFO/Rainmeter por nombre.
+2. Probar actualización/instalación completa en máquina limpia y usuario estándar. El parche con permisos elevados en este equipo ya se validó. No reemplazar el instalador público anterior.
+3. Prueba prolongada con HWiNFO real: Private Bytes, Working Set, handles, hilos, CPU, frecuencia/latencia de sensores y pools de Windows. El A/B sintético corto no descarta fugas del sistema o drivers.
+4. Reproducir el mensaje original al guardar el fondo; los escenarios actuales pasan pero no se conoce aún aquel error exacto.
+5. Pruebas físicas adicionales de iOS/iPad/tablets y navegadores, alarmas y pantalla encendida.
+6. Ventiladores sólo con RPM reales disponibles; diseño y animación siguen pendientes.
+7. Revisar la copia de Node administrada por las herramientas, separada de Node del sistema. No sustituir manualmente binarios compartidos de herramientas durante su ejecución.
+
+## Historial archivado — no es la lista actual de pendientes
+
+Lo que sigue conserva el diagnóstico de octubre de 2026. Los textos de «no publicado», permisos y pruebas pendientes reflejan su fecha original, no el estado actual. HTTPS, temporizador compartido, modo sólo móvil y alarmas ya se entregaron en 1.8/1.9.
+
 **Entrega 1.8.0 (2026-10-10):** HTTPS local, guía CA/no Wi-Fi, pantalla encendida compatible, temporizador único autorizado y fix de accesos PowerShell se incluyen en esta versión. El usuario confirmó el recorrido en su teléfono. Las notas de diagnóstico siguientes conservan el historial de desarrollo; no significan que esas funciones sigan pendientes. Próximos: validación física en iOS/tablets, más equipos/topologías y visualización de ventiladores sólo cuando existan RPM reales.
 
 ## Revisión instalada — 2026-10-10

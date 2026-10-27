@@ -14,6 +14,7 @@ $script:editorConfigFile=$ConfigPath
 $config=Get-Content -LiteralPath $ConfigPath -Raw|ConvertFrom-Json
 $language='es-MX'
 function Write-EditorTrace($Message){}
+function Update-SaveAvailability {}
 $moduleLabels=@{ram='RAM';vram='VRAM';system='CPU/GPU';temperatures='Temperaturas';clock='Reloj';timer='Timer';processors='Procesadores'}
 $form=New-Object Windows.Forms.Form
 $probe=[pscustomobject]@{passed=$false;error='';ticks=0}

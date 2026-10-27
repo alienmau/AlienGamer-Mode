@@ -232,7 +232,14 @@ function render(s){
  alarm.observe(s.timer,s.timerAlarm?.output||'mobile');updateTimerControls(s);if(s.timerControl===true&&!s.timer?.configured)text('timerState','Pulsa Configurar para definir el tiempo');else if(s.timerControl===true&&s.timer?.status==='idle')text('timerState','Listo para iniciar');else if(s.timerControl!==true)text('timerState',$('timerState').textContent+' · Sólo lectura');
  const cores=$('cores');cores.replaceChildren();for(const core of(Array.isArray(s.cores)?s.cores:[])){const cell=document.createElement('div');cell.className='core';const value=document.createElement('strong');value.textContent=number(core.value,1)+'%';cell.append(value,document.createTextNode('CPU '+core.logicalIndex));cores.append(cell)}text('status',s.source==='Unavailable'?'Sin datos · revisa HWiNFO':'En vivo · '+new Date(s.timestamp).toLocaleTimeString('es-MX',{hour12:false}));$('status').classList.toggle('warning',s.source==='Unavailable');
 }
-async function poll(){try{const response=await fetch(location.pathname+'status',{cache:'no-store'});if(!response.ok)throw new Error();render(await response.json())}catch(e){text('status','Sin conexión · comprueba la laptop y tu red');$('status').classList.add('warning')}}
+let polling=false;
+async function poll(){
+ if(polling)return;
+ polling=true;const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),5000);
+ try{const response=await fetch(location.pathname+'status',{cache:'no-store',signal:controller.signal});if(!response.ok)throw new Error();render(await response.json())}
+ catch(e){text('status','Sin conexión · comprueba la laptop y tu red');$('status').classList.add('warning')}
+ finally{clearTimeout(deadline);polling=false}
+}
 $('full').addEventListener('click',async()=>{try{await document.documentElement.requestFullscreen()}catch(e){text('status','Pantalla completa no disponible en este navegador')}});$('exit').addEventListener('click',async()=>{if(document.fullscreenElement)await document.exitFullscreen()});document.addEventListener('fullscreenchange',()=>{$('full').hidden=!!document.fullscreenElement;$('exit').hidden=!document.fullscreenElement;drawClock()});
 // Same 5 x 7 pixel patterns and colors as MatrixClock.lua.
 const digits=['11111/10001/10001/10001/10001/10001/11111','00100/01100/00100/00100/00100/00100/01110','11111/00001/00001/11111/10000/10000/11111','11111/00001/00001/11111/00001/00001/11111','10001/10001/10001/11111/00001/00001/00001','11111/10000/10000/11111/00001/00001/11111','11111/10000/10000/11111/10001/10001/11111','11111/00001/00010/00100/01000/01000/01000','11111/10001/10001/11111/10001/10001/11111','11111/10001/10001/11111/00001/00001/11111'].map(s=>s.split('/'));

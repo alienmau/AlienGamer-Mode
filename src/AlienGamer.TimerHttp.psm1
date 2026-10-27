@@ -1,6 +1,14 @@
-function Read-AGHttpRequest($Stream) {
+function Read-AGHttpRequest($Stream,[int]$TimeoutMilliseconds=3000) {
+    if($TimeoutMilliseconds-lt1){throw 'Invalid request timeout.'}
+    $clock=[Diagnostics.Stopwatch]::StartNew()
+    $limitRead={
+        $remaining=$TimeoutMilliseconds-[int]$clock.ElapsedMilliseconds
+        if($remaining-le0){throw 'Request deadline exceeded.'}
+        if($Stream.CanTimeout){$Stream.ReadTimeout=$remaining}
+    }
     $bytes=[Collections.Generic.List[byte]]::new()
     while($bytes.Count -lt 8192){
+        & $limitRead
         $b=$Stream.ReadByte();if($b -lt 0){throw 'Incomplete request.'};$bytes.Add([byte]$b)
         $n=$bytes.Count
         if($n-ge4-and$bytes[$n-4]-eq13-and$bytes[$n-3]-eq10-and$bytes[$n-2]-eq13-and$bytes[$n-1]-eq10){break}
@@ -14,7 +22,7 @@ function Read-AGHttpRequest($Stream) {
     $length=0
     if($headers.ContainsKey('content-length')-and(-not[int]::TryParse($headers['content-length'],[ref]$length)-or$length-lt0-or$length-gt1024)){throw 'Body too large.'}
     $body=New-Object byte[] $length;$offset=0
-    while($offset-lt$length){$n=$Stream.Read($body,$offset,$length-$offset);if($n-le0){throw 'Incomplete body.'};$offset+=$n}
+    while($offset-lt$length){& $limitRead;$n=$Stream.Read($body,$offset,$length-$offset);if($n-le0){throw 'Incomplete body.'};$offset+=$n}
     [pscustomobject]@{Method=$method;Path=$path;Headers=$headers;Body=[Text.UTF8Encoding]::new($false,$true).GetString($body)}
 }
 function Invoke-AGTimerRequest($Request,[bool]$Tls,[string]$Origin,$Settings,[string]$Directory) {
