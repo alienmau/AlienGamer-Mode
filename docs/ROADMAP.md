@@ -1,8 +1,8 @@
 # Próximas mejoras
 
-## Estado actual — 2026-10-24
+## Estado actual — 2026-10-26
 
-Versión publicada: **1.9.0**. El parche de mantenimiento se aplicó a la instalación de desarrollo el 2026-10-24 con consentimiento UAC; no se ha generado ni publicado otro instalador. Evidencia y resultados: [registro de mantenimiento](MAINTENANCE-2026-10-24.md) y [auditoría de seguridad](../security_best_practices_report.md).
+Versión publicada: **1.9.1**. El mantenimiento se aplicó localmente con consentimiento UAC y quedó integrado en el instalador nuevo. GitHub y tres foros publicados y verificados; [enlaces, hash y registro](FORUMS-1.9.1.md). Evidencia técnica: [mantenimiento](MAINTENANCE-2026-10-24.md), [flujos](FLOW-AUDIT-2026-10-25.md) y [seguridad](../security_best_practices_report.md). La instalación íntegra en máquina limpia y los pendientes siguientes aún requieren validación.
 
 ### Preparado y probado en esta revisión
 

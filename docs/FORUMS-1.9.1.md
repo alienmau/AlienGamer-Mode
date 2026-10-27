@@ -1,6 +1,25 @@
 # Publicación 1.9.1 — 2026-10-26
 
-Estado inicial: notas ES/EN preparadas; se publicará primero GitHub y después una respuesta por hilo existente. Confirmaciones y enlaces se añaden sólo tras verificar el envío. No se crean hilos duplicados.
+Estado: **publicado y verificado en GitHub y los tres hilos** el 2026-10-26, hora de México. Primero se publicó GitHub y después una respuesta por hilo existente; no se crearon hilos duplicados.
+
+## Registro de publicación verificado
+
+- GitHub, Latest: https://github.com/alienmau/AlienGamer-Mode/releases/tag/v1.9.1
+- Código de la versión: `975d1b32fd9d9f4a12fe5174187d71938b5fdc96`.
+- Rainmeter, inglés: https://forum.rainmeter.net/viewtopic.php?p=246582#p246582 — respuesta visible con ocho mejoras, descarga, guía HTTPS e imágenes.
+- HWiNFO, inglés: https://www.hwinfo.com/forum/posts/53498/ — respuesta #9; contenido e imágenes verificados tras envío.
+- Reddit r/PC_Gamer, español: https://www.reddit.com/r/PC_Gamer/comments/1we2ksb/comment/19rpptmvwmapw/ — comentario verificado al abrir su enlace permanente; contador de comentarios pasó de seis a siete. Enlaces a capturas.
+- Comprobantes locales: `build/rainmeter-1.9.1-published.png`, `build/hwinfo-1.9.1-published.png`, `build/reddit-1.9.1-published.png`. No se suben capturas de sesión al repositorio.
+
+## Instalador publicado
+
+- `AlienGamerMode-Setup-1.9.1.exe`, versión de producto `1.9.1.0`, **12244750 bytes**.
+- SHA-256: `9DE74F86A0F6A29B1126918158A7CE8A818F417513B676878B55F01D0EED225C`.
+- EXE y archivo `.sha256.txt` subidos. El digest proporcionado por GitHub coincide con el SHA-256 local; `draft=false` y Latest verificados por API pública.
+- Paquete recompilado con README ES/EN actualizados y notas definitivas; conserva código/interfaz de mantenimiento. Las imágenes de `release-1.9.0` se reutilizan explícitamente como interfaz vigente sin rediseño nuevo.
+- `Test-AlienGamerMode.ps1` volvió a pasar tras actualizar la comprobación de versión de 1.9.0 a 1.9.1.
+- El primer publicador bajo Windows PowerShell 5.1 quedó detenido en consultas previas a la subida. Se terminó exclusivamente ese proceso identificado y se reintentó idempotentemente con PowerShell 7; se verificaron los activos y publicación. No se reemplazaron activos publicados anteriores.
+- Siguen pendientes la instalación íntegra en máquina limpia, revisión de cierres heredados y prueba prolongada; se declaran en las notas y avisos.
 
 ## Texto inglés — Rainmeter y HWiNFO
 
