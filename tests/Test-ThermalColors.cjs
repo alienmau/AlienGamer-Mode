@@ -9,7 +9,7 @@ const iniFile = fs.readFileSync(path.resolve(__dirname, '..', process.argv[2] ||
 const ini = iniFile.toString(iniFile[0] === 0xff && iniFile[1] === 0xfe ? 'utf16le' : 'utf8').replace(/^\uFEFF/, '');
 const mobile = vm.runInNewContext(
     html.match(/^const numeric=.*$/m)[0] + '\n' +
-    html.match(/^const thermalThresholds=.*\nfunction temperatureColor[\s\S]*?^}/m)[0] +
+    html.match(/^const thermalThresholds=.*\r?\nfunction temperatureColor[\s\S]*?^}/m)[0] +
     '\n(value, component) => temperatureColor(value, thermalThresholds[component])'
 );
 const variables = Object.fromEntries(

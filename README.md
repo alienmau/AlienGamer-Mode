@@ -6,7 +6,7 @@
 
 AlienGamer Mode combina Rainmeter y HWiNFO para mostrar sensores, personalizar cada pantalla y registrar eventos de rendimiento. Trabaja localmente, sin telemetría, y no presenta sensores ausentes como valores reales de cero.
 
-**Versión actual: 1.9.1** · [Descargar instalador](https://github.com/alienmau/AlienGamer-Mode/releases/latest) · [Notas de la versión](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
+**Versión estable** · [Descargar instalador](https://github.com/alienmau/AlienGamer-Mode/releases/latest) · [Notas de la versión](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
 
 [![Última versión](https://img.shields.io/github/v/release/alienmau/AlienGamer-Mode?style=for-the-badge&color=ff7a00)](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
 [![Descargas](https://img.shields.io/github/downloads/alienmau/AlienGamer-Mode/total?style=for-the-badge&color=22d3ee)](https://github.com/alienmau/AlienGamer-Mode/releases)
@@ -137,6 +137,10 @@ Las luciérnagas móviles son decorativas, independientes de la temperatura. El 
 - Un CSV para análisis independiente.
 
 Los reportes relacionan FPS, tiempo de cuadro, temperaturas, memoria, carga y alertas, con resumen y puntuación de estabilidad. Ayudan a investigar correlaciones, no demuestran por sí solos la causa de un fallo. Excel es opcional; HTML y CSV se conservan cuando es posible si no está disponible.
+
+### Diagnóstico local y soporte
+
+Si AlienGamer vuelve a abrirse después de una sesión que no registró un cierre normal, muestra un aviso con un diagnóstico que puedes revisar y guardar como `.txt`. También puedes consultar el incidente más reciente en **Acerca de y soporte**, desde la bandeja de Windows. El reporte incluye la versión y las horas de inicio y detección. Los enlaces a GitHub abren un formulario para que decidas qué compartir. El programa no envía el archivo automáticamente.
 
 ## Requisitos e instalación
 

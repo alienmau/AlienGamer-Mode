@@ -11,7 +11,7 @@ Import-Module (Join-Path $PSScriptRoot 'AlienGamer.MultiDisplay.psm1') -Force
 $profile = Get-Content -LiteralPath $ProfilePath -Raw | ConvertFrom-Json
 $language = Resolve-AGLanguage $(if ($profile.language) { [string]$profile.language } else { 'es-MX' })
 $ui = Get-AGTranslations -Language $language
-$text = Get-Content -LiteralPath $TemplatePath -Raw -Encoding UTF8
+$text = (Get-Content -LiteralPath $TemplatePath -Raw -Encoding UTF8) -replace '\r\n?',"`n"
 # Los metros del temporizador van al final del archivo para quedar por encima
 # del fondo y de los bloques de sensores, con su zona de clic al frente.
 $timerSections = [regex]::Match($text,'(?ms)^\[SessionTimer\].*?(?=^\[MeterBackground\])')
@@ -539,7 +539,7 @@ if (-not (Test-Path $resources)) { New-Item -ItemType Directory -Path $resources
 $outputIni = Join-Path $OutputDirectory 'AlienGamerMode.ini'
 # Rainmeter interpreta de forma consistente sus skins Unicode como UTF-16 LE.
 # UTF-8 provocaba secuencias visibles como "Â¡" y "ATENCIÃ“N".
-$text | Set-Content -LiteralPath $outputIni -Encoding Unicode
+($text -replace '\r\n?',"`n").TrimEnd("`n") + "`n" | Set-Content -LiteralPath $outputIni -Encoding Unicode -NoNewline
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'skin\MatrixClock.lua') -Destination (Join-Path $resources 'MatrixClock.lua') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'skin\RingAnimator.lua') -Destination (Join-Path $resources 'RingAnimator.lua') -Force
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'skin\BackgroundAnimator.lua') -Destination (Join-Path $resources 'BackgroundAnimator.lua') -Force

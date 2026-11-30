@@ -1,5 +1,12 @@
 # Historial de cambios
 
+## 1.9.4 — 2026-11-30
+
+[Notas ES/EN · Release notes](docs/RELEASE-1.9.4.md)
+
+- Al volver a abrir AlienGamer, un aviso permite revisar y guardar el diagnóstico local si la sesión anterior terminó sin registrar un cierre normal.
+- On next launch, AlienGamer can show a reviewable local diagnostic report if the previous session did not record a normal shutdown.
+
 ## 1.9.3 — 2026-11-29
 
 [Notas ES/EN · Release notes](docs/RELEASE-1.9.3.md)

@@ -6,7 +6,7 @@
 
 AlienGamer Mode combines Rainmeter and HWiNFO to display sensors, customize each screen and record performance events. It runs locally without telemetry and never presents missing sensors as real zero readings.
 
-**Current version: 1.9.1** · [Download installer](https://github.com/alienmau/AlienGamer-Mode/releases/latest) · [Release notes](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
+**Stable release** · [Download installer](https://github.com/alienmau/AlienGamer-Mode/releases/latest) · [Release notes](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
 
 [![Latest release](https://img.shields.io/github/v/release/alienmau/AlienGamer-Mode?style=for-the-badge&color=ff7a00)](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/alienmau/AlienGamer-Mode/total?style=for-the-badge&color=22d3ee)](https://github.com/alienmau/AlienGamer-Mode/releases)
@@ -137,6 +137,10 @@ Mobile fireflies are decorative and independent of temperature. Desktop pixel sh
 - A CSV for independent analysis.
 
 Reports relate FPS, frame time, temperatures, memory, load and alerts, with a summary and stability score. They support correlation analysis, not independent proof of a failure's cause. Excel is optional; HTML and CSV are preserved whenever possible if unavailable.
+
+### Local diagnostics and support
+
+If AlienGamer restarts after a session that did not record a normal shutdown, it shows a diagnostic report you can review and save as a `.txt` file. The latest incident is also available from **About and support** in the Windows tray. The report includes the version, previous session start, and detection time. GitHub links open a form where you choose what to share. The app does not send the file automatically.
 
 ## Requirements and installation
 

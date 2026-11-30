@@ -91,7 +91,7 @@ Assert $probe.Checked 'Dialog fixture did not run.'
 $uris = @(& $support { $script:openedSupportUris.ToArray() })
 Assert (($uris -join '|') -ceq 'https://github.com/alienmau/AlienGamer-Mode/issues/new?template=bug_report.yml|https://github.com/alienmau/AlienGamer-Mode/issues/new?template=feature_request.yml|https://github.com/alienmau/AlienGamer-Mode') 'GitHub actions should open only the fixed destinations.'
 $agent = Get-Content -LiteralPath (Join-Path $root 'src\AlienGamerModeAgent.ps1') -Raw
-Assert ($agent -match '\$supportItem\.Add_Click\(\{[\s\S]*?Show-AGSupportDialog') 'Support is not wired into the tray.'
+Assert ($agent -match '\$supportItem\.Add_Click\(\{\s*Show-LocalSupport\s*\}\)' -and $agent -match 'function Show-LocalSupport[\s\S]*?Show-AGSupportDialog') 'Support is not wired into the tray.'
 $setup = Get-Content -LiteralPath (Join-Path $root 'installer\AlienGamerMode.iss') -Raw
 $install = Get-Content -LiteralPath (Join-Path $root 'installer\Install-AlienGamerMode.ps1') -Raw
 Assert ($setup.Contains('-ProductVersion {#MyAppVersion}') -and $install.Contains("'product-version.txt'),`$ProductVersion")) 'Setup does not pass and persist its own version.'

@@ -1,4 +1,5 @@
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.Localization.psm1') -Scope Local
+Import-Module (Join-Path $PSScriptRoot 'AlienGamer.Recovery.psm1') -Scope Local
 
 function Get-AGSupportLink {
     param([ValidateSet('Repository','Issue','Suggestion')][string]$Destination)
@@ -19,6 +20,7 @@ function Get-AGSupportReport {
         [string]$RainmeterVersion,
         [ValidateSet('None','MonitorStart','EditorOpen','EditorApply','AgentLoop')][string]$Failure = 'None',
         [ValidateSet('Active','Inactive')][string]$Monitor,
+        $Incident,
         [datetime]$CapturedAt = [DateTime]::UtcNow
     )
     $translations = Get-AGTranslations -Language $Language
@@ -27,6 +29,7 @@ function Get-AGSupportReport {
     $versionPattern = '\A[0-9]{1,5}(?:\.[0-9]{1,5}){1,3}\z'
     $missing = $labels.unknown
     $safeVersion = { param($Value) if ($Value -cmatch $versionPattern) { $Value } else { $missing } }
+    $recovery = ConvertTo-AGRecoveryIncident $Incident
     @(
         $labels.reportTitle
         'Schema: 1'
@@ -37,6 +40,14 @@ function Get-AGSupportReport {
         ('Rainmeter: ' + (& $safeVersion $RainmeterVersion))
         ($labels.monitor + ': ' + $labels.$Monitor)
         ($labels.lastFailure + ': ' + $labels.$Failure)
+        if ($recovery) {
+            ''
+            $labels.unexpectedClose
+            $labels.unknownCause
+            ($labels.previousVersion + ': ' + (& $safeVersion $recovery.version))
+            ($labels.previousStart + ': ' + $recovery.startedAtUtc)
+            ($labels.detectedAt + ': ' + $recovery.detectedAtUtc)
+        }
     ) -join "`r`n"
 }
 
@@ -62,25 +73,40 @@ function Save-AGSupportReport {
     }
 }
 
+function Select-AGSupportReportPath($Owner,$Labels,[string]$InitialDirectory) {
+    $picker = New-Object Windows.Forms.SaveFileDialog
+    try {
+        $picker.Title = $Labels.save
+        $picker.Filter = $Labels.filter
+        $picker.DefaultExt = 'txt'
+        $picker.AddExtension = $true
+        $picker.OverwritePrompt = $false
+        $picker.RestoreDirectory = $true
+        if ($InitialDirectory) { $picker.InitialDirectory = $InitialDirectory }
+        $picker.FileName = 'AlienGamer-diagnostico-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '.txt'
+        if ($picker.ShowDialog($Owner) -eq 'OK') { return $picker.FileName }
+    } finally { $picker.Dispose() }
+}
+
 function New-AGSupportDialog {
-    param([string]$Language,[string]$Report)
+    param([string]$Language,[string]$Report,[switch]$UnexpectedCloseNotice,[switch]$LocalTest)
     Import-Module (Join-Path $PSScriptRoot 'AlienGamer.UI.psm1') -Scope Local
     $labels = (Get-AGTranslations -Language $Language).support
     $form = New-Object Windows.Forms.Form
-    $form.Text = $labels.title
+    $form.Text = if ($LocalTest) { $labels.title + ' [Recovery Test]' } else { $labels.title }
     $form.StartPosition = 'CenterScreen'
     $form.AutoScaleMode = 'Dpi'
     $form.ClientSize = New-Object Drawing.Size(600,430)
     $form.MinimumSize = New-Object Drawing.Size(500,400)
     $form.MinimizeBox = $false
-    $form.ShowInTaskbar = $false
+    $form.ShowInTaskbar = [bool]$LocalTest
 
     $layout = New-Object Windows.Forms.TableLayoutPanel
     $layout.Dock = 'Fill'
     $layout.Padding = New-Object Windows.Forms.Padding(18)
     $layout.ColumnCount = 1
-    $layout.RowCount = 4
-    foreach ($type in @('AutoSize','AutoSize','Percent','AutoSize')) {
+    $layout.RowCount = 5
+    foreach ($type in @('AutoSize','AutoSize','Percent','AutoSize','AutoSize')) {
         $style = New-Object Windows.Forms.RowStyle
         $style.SizeType = $type
         if ($type -eq 'Percent') { $style.Height = 100 }
@@ -88,7 +114,8 @@ function New-AGSupportDialog {
     }
     $form.Controls.Add($layout)
     $heading = New-Object Windows.Forms.Label
-    $heading.Text = $labels.reportTitle
+    $heading.Name = 'SupportHeading'
+    $heading.Text = if ($UnexpectedCloseNotice) { $labels.unexpectedClose } else { $labels.reportTitle }
     $heading.AutoSize = $true
     $layout.Controls.Add($heading,0,0)
     $notice = New-Object Windows.Forms.TextBox
@@ -115,7 +142,13 @@ function New-AGSupportDialog {
     $actions.AutoSize = $true
     $actions.AutoSizeMode = 'GrowAndShrink'
     $layout.Controls.Add($actions,0,3)
-    foreach ($key in @('save','issue','suggestion','repository','close')) {
+    $saveStatus = New-Object Windows.Forms.Label
+    $saveStatus.Name = 'SaveStatus'
+    $saveStatus.AutoSize = $true
+    $saveStatus.AccessibleRole = 'StatusBar'
+    $layout.Controls.Add($saveStatus,0,4)
+    $keys = if ($LocalTest) { @('save','close') } else { @('save','issue','suggestion','repository','close') }
+    foreach ($key in $keys) {
         $button = New-Object Windows.Forms.Button
         $button.Name = $key
         $button.Text = $labels.$key
@@ -135,34 +168,35 @@ function Show-AGSupportDialog {
     param(
         [string]$Language,[string]$AppRoot,[string]$HWiNFOPath,[string]$RainmeterPath,
         [ValidateSet('Active','Inactive')][string]$Monitor,
-        [ValidateSet('None','MonitorStart','EditorOpen','EditorApply','AgentLoop')][string]$Failure = 'None'
+        [ValidateSet('None','MonitorStart','EditorOpen','EditorApply','AgentLoop')][string]$Failure = 'None',
+        $Incident,
+        [switch]$UnexpectedCloseNotice,
+        [switch]$LocalTest
     )
     $labels = (Get-AGTranslations -Language $Language).support
     $version = try { [IO.File]::ReadAllText((Join-Path $AppRoot 'product-version.txt')).Trim() } catch { '' }
     $build = try { (Get-ItemProperty -LiteralPath 'HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion' -Name CurrentBuildNumber).CurrentBuildNumber } catch { '' }
     $report = Get-AGSupportReport -Language $Language -AppVersion $version -WindowsBuild $build `
         -HWiNFOVersion (Get-AGSupportDependencyVersion $HWiNFOPath) -RainmeterVersion (Get-AGSupportDependencyVersion $RainmeterPath) `
-        -Monitor $Monitor -Failure $Failure
-    $form = New-AGSupportDialog -Language $Language -Report $report
+        -Monitor $Monitor -Failure $Failure -Incident $Incident
+    $form = New-AGSupportDialog -Language $Language -Report $report -UnexpectedCloseNotice:$UnexpectedCloseNotice -LocalTest:$LocalTest
+    $saveFolder = if ($LocalTest) { $AppRoot }
     $form.Controls.Find('save',$true)[0].Add_Click({
-        $picker = New-Object Windows.Forms.SaveFileDialog
+        $status = $form.Controls.Find('SaveStatus',$true)[0]
+        $status.Text = ''
         try {
-            $picker.Title = $labels.save
-            $picker.Filter = $labels.filter
-            $picker.DefaultExt = 'txt'
-            $picker.AddExtension = $true
-            $picker.OverwritePrompt = $false
-            $picker.FileName = 'AlienGamer-diagnostico-' + [DateTime]::Now.ToString('yyyyMMdd-HHmmss') + '.txt'
-            if ($picker.ShowDialog($form) -eq 'OK') {
-                Save-AGSupportReport -Path $picker.FileName -Report $report
-                [void][Windows.Forms.MessageBox]::Show($form,$labels.saved,$labels.title)
+            $target = Select-AGSupportReportPath $form $labels $saveFolder
+            if ($target) {
+                Save-AGSupportReport -Path $target -Report $report
+                $status.Text = $labels.saved
             }
         } catch {
-            [void][Windows.Forms.MessageBox]::Show($form,$labels.saveError,$labels.title)
-        } finally { $picker.Dispose() }
+            $status.Text = $labels.saveError
+        }
     })
     foreach ($destination in @('Issue','Suggestion','Repository')) {
         $button = $form.Controls.Find($destination.ToLowerInvariant(),$true)[0]
+        if (!$button) { continue }
         $button.Tag = $destination
         $button.Add_Click({
             param($sender,$eventArgs)

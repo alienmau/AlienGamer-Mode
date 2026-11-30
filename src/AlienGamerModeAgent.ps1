@@ -1,4 +1,4 @@
-﻿param([switch]$Activate,[switch]$OpenLayoutEditor,[switch]$OpenMobileSetup,[switch]$ResumeSession)
+﻿param([switch]$Activate,[switch]$OpenLayoutEditor,[switch]$OpenMobileSetup,[switch]$ResumeSession,[switch]$IsolatedRecovery)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -9,11 +9,17 @@ Import-Module (Join-Path $PSScriptRoot 'AlienGamer.UI.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.Process.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.Output.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.Support.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'AlienGamer.Recovery.psm1') -Force
 
 $appRoot = $PSScriptRoot
+$recoveryFixture = Test-Path -LiteralPath (Join-Path $appRoot 'recovery-test.ini') -PathType Leaf
+if ([bool]$IsolatedRecovery -ne $recoveryFixture -or ($IsolatedRecovery -and ($Activate -or $OpenLayoutEditor -or $OpenMobileSetup -or $ResumeSession))) {
+    throw 'Use the dedicated launcher of the isolated recovery test installation.'
+}
 $script:lastSupportFailure = 'None'
 $script:supportOpen = $false
-$dataRoot = Join-Path $env:LOCALAPPDATA 'AlienGamerMode'
+$dataRoot = if ($IsolatedRecovery) { Join-Path $appRoot 'TestState' } else { Join-Path $env:LOCALAPPDATA 'AlienGamerMode' }
+$instancePrefix = if ($IsolatedRecovery) { 'Local\AlienGamerMode.RecoveryTest' } else { 'Local\AlienGamerMode' }
 $configPath = Join-Path $dataRoot 'AlienGamerMode.json'
 $statePath = Join-Path $dataRoot 'agent-state.json'
 $logPath = Join-Path $dataRoot 'agent.log'
@@ -26,13 +32,13 @@ $hwinfoStopSignal = Join-Path $dataRoot 'stop-hwinfo.signal'
 $stopRequestPath = Join-Path $dataRoot 'stop-monitor.request.json'
 $recordingStatePath = Join-Path $dataRoot 'recording-state.json'
 $iconPath = Join-Path $appRoot 'assets\AlienGamerMode.ico'
-$rainmeter = "$env:ProgramFiles\Rainmeter\Rainmeter.exe"
-$hwinfo = "$env:ProgramFiles\HWiNFO64\HWiNFO64.exe"
+$rainmeter = if (!$IsolatedRecovery) { "$env:ProgramFiles\Rainmeter\Rainmeter.exe" }
+$hwinfo = if (!$IsolatedRecovery) { "$env:ProgramFiles\HWiNFO64\HWiNFO64.exe" }
 $createdEvent = $false
 $createdNew = $false
-$activateEvent = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, 'Local\AlienGamerMode.Activate', [ref]$createdEvent)
-$stopEvent = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, 'Local\AlienGamerMode.Stop')
-$mutex = [Threading.Mutex]::new($true, 'Local\AlienGamerMode.Agent', [ref]$createdNew)
+$activateEvent = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "$instancePrefix.Activate", [ref]$createdEvent)
+$stopEvent = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "$instancePrefix.Stop")
+$mutex = [Threading.Mutex]::new($true, "$instancePrefix.Agent", [ref]$createdNew)
 if (-not $createdNew) {
     if ($Activate) { [void]$activateEvent.Set() }
     $activateEvent.Dispose()
@@ -40,10 +46,12 @@ if (-not $createdNew) {
     exit 0
 }
 if (-not (Test-Path $dataRoot)) { New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null }
+$recoveryVersion = try { [IO.File]::ReadAllText((Join-Path $appRoot 'product-version.txt')).Trim() } catch { '' }
+$script:recoverySession = Start-AGRecoverySession -Directory $dataRoot -Version $recoveryVersion -PlannedRestart:$ResumeSession
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.SharedTimer.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.TimerAlarm.psm1') -Force
 # A real app launch prepares the saved duration; screen refreshes never reset it.
-if(-not$ResumeSession){[void](Invoke-AGSharedTimer -Directory $dataRoot -Action reset)}
+if(-not$ResumeSession -and -not$IsolatedRecovery){[void](Invoke-AGSharedTimer -Directory $dataRoot -Action reset)}
 
 function Write-AgentLog([string]$Message) {
     "$(Get-Date -Format o) $Message" | Add-Content -LiteralPath $logPath -Encoding UTF8
@@ -796,7 +804,9 @@ $tray.Text = 'AlienGamer Mode'
 $tray.ContextMenuStrip = $menu
 $tray.Visible = $true
 $monitorItem.Add_Click({ if (Test-MonitorActive) { Stop-Monitor } else { Start-Monitor } })
-$tray.Add_DoubleClick({ if (Test-MonitorActive) { Stop-Monitor } else { Start-Monitor } })
+if (!$IsolatedRecovery) {
+    $tray.Add_DoubleClick({ if (Test-MonitorActive) { Stop-Monitor } else { Start-Monitor } })
+}
 $recordItem.Add_Click({ Invoke-RecordingToggle })
 $markIncidentItem.Add_Click({ Mark-Incident })
 $spanishItem.Add_Click({ Set-AppLanguage 'es-MX' })
@@ -806,18 +816,27 @@ $displayLayoutItem.Add_Click({ Show-DisplayLayoutEditor; Update-TrayMenuState })
 $timerSettingsItem.Add_Click({Start-AGHiddenProcess powershell.exe -ArgumentList ('-NoProfile -STA -ExecutionPolicy Bypass -File "'+(Join-Path $appRoot 'Configure-SessionTimer.ps1')+'" -RainmeterConfig "AlienGamerMode"')|Out-Null})
 $configItem.Add_Click({ Open-ConfigurationFile })
 $logsItem.Add_Click({ Start-Process explorer.exe -ArgumentList "`"$dataRoot`"" })
-$supportItem.Add_Click({
+function Show-LocalSupport([switch]$UnexpectedCloseNotice) {
     if ($script:supportOpen) { return }
     $script:supportOpen = $true
     try {
         $monitorState = if (Test-MonitorActive) { 'Active' } else { 'Inactive' }
         Show-AGSupportDialog -Language $script:language -AppRoot $appRoot -Monitor $monitorState `
-            -HWiNFOPath $hwinfo -RainmeterPath $rainmeter -Failure $script:lastSupportFailure
+            -HWiNFOPath $hwinfo -RainmeterPath $rainmeter -Failure $script:lastSupportFailure `
+            -Incident $script:recoverySession.Incident -UnexpectedCloseNotice:$UnexpectedCloseNotice -LocalTest:$IsolatedRecovery
     } catch {
+        Write-AgentDiagnostic ('Support dialog failed: ' + $_.Exception.Message)
         (Show-AGMessage -Text (T 'support.openError') -Icon Error -English:($script:language -eq 'en-US')) | Out-Null
     } finally { $script:supportOpen = $false }
-})
-$exitItem.Add_Click({ Stop-Monitor; $tray.Visible=$false; [Windows.Forms.Application]::Exit() })
+}
+$supportItem.Add_Click({ Show-LocalSupport })
+$exitItem.Add_Click({ if (!$IsolatedRecovery) { Stop-Monitor }; $tray.Visible=$false; [Windows.Forms.Application]::Exit() })
+if ($IsolatedRecovery) {
+    $tray.Text = 'AlienGamer Mode - Recovery Test'
+    foreach ($item in $menu.Items) {
+        if ($item -ne $supportItem -and $item -ne $exitItem) { $item.Visible = $false }
+    }
+}
 
 $script:lastPowerLineStatus=[Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus
 function Watch-PowerLine {
@@ -847,9 +866,11 @@ $eventTimer.Add_Tick({
         Write-AgentLog "Error controlado en el ciclo de bandeja: $($_.Exception.ToString())"
     }
 })
-$eventTimer.Start()
 Apply-AgentLanguage
-Update-TrayMenuState
+if (!$IsolatedRecovery) {
+    $eventTimer.Start()
+    Update-TrayMenuState
+}
 if ($Activate -or $OpenLayoutEditor) {
     $timer = New-Object Windows.Forms.Timer
     $timer.Interval=500
@@ -860,7 +881,19 @@ if ($Activate -or $OpenLayoutEditor) {
     })
     $timer.Start()
 }
+if ($script:recoverySession.NewIncident) {
+    $recoveryTimer = New-Object Windows.Forms.Timer
+    $recoveryTimer.Interval = 1200
+    $recoveryTimer.Add_Tick({
+        if ($script:starting -or $script:layoutEditorProcess -or $script:supportOpen) { return }
+        $recoveryTimer.Stop()
+        Show-LocalSupport -UnexpectedCloseNotice
+    })
+    $recoveryTimer.Start()
+}
 [Windows.Forms.Application]::Run()
+Complete-AGRecoverySession -Session $script:recoverySession
+if ($recoveryTimer) { $recoveryTimer.Dispose() }
 $tray.Dispose()
 $activateEvent.Dispose()
 $stopEvent.Dispose()
