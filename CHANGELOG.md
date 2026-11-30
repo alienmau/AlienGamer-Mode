@@ -1,5 +1,24 @@
 # Historial de cambios
 
+## 1.9.3 — 2026-11-29
+
+[Notas ES/EN · Release notes](docs/RELEASE-1.9.3.md)
+
+- En Rainmeter, las unidades `%` y `°C` se muestran en tamaño reducido junto al número.
+- Rainmeter displays percent and Celsius units in a smaller size alongside the reading.
+- Ajusta el tamaño y centrado de los indicadores circulares. Las temperaturas muestran enteros y los colores usan la precisión original. RAM y VRAM conservan la capacidad dentro del anillo y su nombre en el lateral.
+- Refines gauge size and centering. Temperature labels use whole degrees while color thresholds use the original reading. RAM and VRAM show capacity in the ring and the name in the side tab.
+- Incluye las cuatro bandas térmicas de 1.9.2 para CPU, Core Max, GPU y SSD/NVMe. / Includes the four temperature bands from 1.9.2 for CPU, Core Max, GPU and SSD/NVMe.
+- «Acerca de y soporte» en la bandeja, en español e inglés. Permite revisar y guardar un diagnóstico local con campos definidos y abrir los formularios públicos de GitHub manualmente.
+- Bilingual About and support in the tray with a reviewable local diagnostic text file and explicit links to the public GitHub forms.
+- Ante un fallo de conexión, el móvil conserva y atenúa la última lectura de sensores y muestra hace cuánto llegó. Los colores se restablecen al recibir datos válidos.
+- After a connection failure, the mobile dashboard keeps and dims the last sensor readings and shows how long ago they arrived. Colors return once valid data arrives.
+
+## 1.9.2 — 2026-11-29 · Compilación local / Local build
+
+- Cuatro bandas térmicas en móvil y Rainmeter, con umbrales en °C para CPU/Core Max, GPU y SSD/NVMe. El fondo térmico usa la misma escala para CPU/GPU. [Notas ES/EN](docs/RELEASE-1.9.2.md)
+- Four temperature bands on mobile and Rainmeter with component-specific Celsius thresholds. The desktop thermal background uses the same CPU/GPU bands.
+
 ## 1.9.1 — 2026-10-26
 
 - Corrige el falso error del editor al desactivar/guardar/reabrir/activar una pantalla: el watchdog sólo actúa si el editor nunca abrió ventana. Señal de disponibilidad por PID, limpieza restringida, aplicación única y esperas de cierre acotadas. Reanudación de mantenimiento conserva el temporizador. Auditoría ampliada de 32 suites y HTTPS instalado: [flujos y pendientes](docs/FLOW-AUDIT-2026-10-25.md). Integrado en el instalador 1.9.1.

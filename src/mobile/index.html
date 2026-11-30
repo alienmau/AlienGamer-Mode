@@ -22,6 +22,7 @@
 .grid{display:block;position:relative;--columns:2;--gap:10px}
 .card{width:100%;max-width:100%;background:linear-gradient(145deg,rgba(48,70,83,.25),rgba(12,19,27,.38));border:1px solid rgba(179,217,228,.23);box-shadow:inset 0 1px 0 rgba(255,255,255,.07),0 5px 18px rgba(0,0,0,.15);-webkit-backdrop-filter:blur(6px);backdrop-filter:blur(6px)}
 .grid.masonry .card{position:absolute;margin:0}
+.telemetry-stale :is(.reading,.meta,.arc,.fps-value,.frame-value,.quality,.led,.temperature strong,.core strong,.timer-value){filter:saturate(.25);opacity:.82}
 .card h2{text-align:center}.clock-card{background:transparent;border:0;box-shadow:none;backdrop-filter:none}
 .card[data-size="minimum"]{padding:8px}.card[data-size="minimum"] .gauge{max-width:155px}
 .card[data-size="extended"] .gauge{max-width:290px}
@@ -44,7 +45,7 @@
 </style></head><body>
 <canvas id="fireflies" aria-hidden="true"></canvas><main class="shell">
 <header><div><div class="brand">ALIENGAMER MODE</div><div class="sub">MONITOR EN VIVO · RED LOCAL</div></div><div class="actions"><button id="edit" aria-expanded="false">Editar</button><button id="full">Expandir</button><button id="exit" hidden>Salir</button></div></header>
-<div id="status" role="status">Conectando…</div>
+<div id="status"><span id="connectionStatus" role="status">Conectando…</span><span id="readingAge" hidden></span></div>
 <section class="settings" id="settings" hidden aria-label="Diseño de esta pantalla móvil"><div class="settings-title"><strong>Mi pantalla móvil</strong><button id="reset">Restablecer</button></div><p>Arrastra por «Mover», o usa las flechas. Mínimo: 1 columna. Normal: tamaño base del módulo. Extendido: fila completa. El ajuste se conserva al girar.</p><div class="settings-list" id="settingsList"></div><p id="storageWarning" class="storage-warning" hidden>No se pudieron guardar las preferencias en este navegador.</p></section>
 <section class="grid" id="grid" aria-label="Sensores en vivo"></section></main>
 <script>
@@ -179,6 +180,15 @@ function renderSettings(){const list=$('settingsList');list.replaceChildren();fo
 function startDrag(event,id){if(!editing||event.button!==0)return;event.preventDefault();const handle=event.currentTarget,card=cards.get(id);handle.setPointerCapture(event.pointerId);card.classList.add('dragging');let targetId=null;const onMove=e=>{let distance=Infinity;targetId=null;for(const [otherId,other]of cards){if(otherId===id||other.hidden)continue;const r=other.getBoundingClientRect(),d=Math.hypot(e.clientX-r.left-r.width/2,e.clientY-r.top-r.height/2);if(d<distance){distance=d;targetId=otherId}}};const end=()=>{handle.removeEventListener('pointermove',onMove);handle.removeEventListener('pointerup',end);handle.removeEventListener('pointercancel',cancel);card.classList.remove('dragging');if(targetId){const from=layout.order.indexOf(id),to=layout.order.indexOf(targetId);layout.order.splice(from,1);layout.order.splice(to,0,id);commit()}};const cancel=()=>{targetId=null;end()};handle.addEventListener('pointermove',onMove);handle.addEventListener('pointerup',end);handle.addEventListener('pointercancel',cancel)}
 $('edit').addEventListener('click',()=>{editing=!editing;document.body.classList.toggle('editing',editing);$('settings').hidden=!editing;$('edit').textContent=editing?'Listo':'Editar';$('edit').setAttribute('aria-expanded',String(editing));if(editing)renderSettings();packCards();drawClock()});$('reset').addEventListener('click',()=>{layout=defaults();commit()});
 const numeric=v=>typeof v==='number'&&Number.isFinite(v)&&v>=0,number=(v,d=0)=>numeric(v)?v.toFixed(d):'N/D',text=(id,value)=>{$(id).textContent=value};
+// Lower edges of the green, orange and red bands, in degrees Celsius.
+const thermalThresholds={cpu:[56,83,93],gpu:[51,76,84],storage:[41,56,70]};
+function temperatureColor(value,[green,orange,red]){
+ if(!numeric(value))return '#aab4be';
+ if(value>=red)return '#ff424f';
+ if(value>=orange)return '#ffaa23';
+ if(value>=green)return '#28df80';
+ return '#37aaff';
+}
 function color(v,w,c,low){return !numeric(v)?'#5b6273':v>=c?'#ff263b':v>=w?'#ffaa23':low}
 function setGauge(id,value,tint){const el=$(id+'Gauge');el.style.setProperty('--color',tint);el.querySelector('.arc').style.strokeDasharray=`${Math.max(0,Math.min(100,numeric(value)?value:0))*2.82743} 283`;el.setAttribute('aria-label',id.toUpperCase()+': '+number(value,1)+(numeric(value)?'%':''));text(id+'Value',numeric(value)?number(value,['ram','vram'].includes(id)?0:1)+'%':'N/D')}
 function timerColor(timer){
@@ -224,23 +234,48 @@ function render(s){
  const rp=numeric(s.ramUsedMB)&&s.ramTotalMB>0?s.ramUsedMB/s.ramTotalMB*100:-1,vp=numeric(s.vramUsed)&&numeric(s.vramFree)&&s.vramUsed+s.vramFree>0?s.vramUsed/(s.vramUsed+s.vramFree)*100:-1;
  setGauge('ram',rp,color(rp,60,80,'#28dcff'));setGauge('vram',vp,color(vp,60,80,'#76b900'));setGauge('cpu',s.cpuUsage,color(s.cpuUsage,50,85,'#5f46ff'));setGauge('gpu',s.gpuUsage,color(s.gpuUsage,50,85,'#5f46ff'));
  text('ramMeta',rp>=0?`${number(s.ramUsedMB/1024,1)} GB / ${number(s.ramTotalMB/1024,1)} GB`:'Sin datos de RAM');text('vramMeta',vp>=0?`${number(s.vramUsed/1024,1)} GB / ${number((s.vramUsed+s.vramFree)/1024,1)} GB`:'Sin datos de VRAM');
- for(const [id,key,w,c,low]of [['nvmeTemp','storageTemperature',45,60,'#ffeb91'],['cpuTemp','cpuTemperature',60,85,'#37aaff'],['gpuTemp','gpuTemperature',55,75,'#37aaff'],['coreTemp','coreMaximumTemperature',60,85,'#37aaff']]){text(id,numeric(s[key])?number(s[key],1)+'°C':'N/D');$(id).style.color=color(s[key],w,c,low)}
+ for(const [id,key,component]of [['nvmeTemp','storageTemperature','storage'],['cpuTemp','cpuTemperature','cpu'],['gpuTemp','gpuTemperature','gpu'],['coreTemp','coreMaximumTemperature','cpu']]){text(id,numeric(s[key])?number(s[key],1)+'°C':'N/D');$(id).style.color=temperatureColor(s[key],thermalThresholds[component])}
  text('fps',number(s.fps,1));text('frameTime',numeric(s.frameTime)?number(s.frameTime,1)+' ms':'N/D');const ft=s.frameTime,quality=!numeric(ft)?'SIN DATOS':ft>33.3?'BAJA FLUIDEZ':ft>16.7?'ATENCIÓN':'FLUIDO',tint=!numeric(ft)?'#aab4be':ft>33.3?'#ff263b':ft>16.7?'#ffaa23':'#28ff80';text('quality',quality);$('quality').style.color=tint;$('frameTime').style.color=tint;
  const power=numeric(s.cpuPower)||numeric(s.gpuPower)?Math.max(numeric(s.cpuPower)?s.cpuPower:0,numeric(s.gpuPower)?s.gpuPower:0):-1;
  for(const [id,v,label]of [['cpuThermal',s.cpuThermal,'CPU THERMAL'],['gpuThermal',s.gpuThermal,'GPU THERMAL'],['power',power,'POWER LIMIT']]){const led=$(id+'Led');led.classList.toggle('active',numeric(v)&&v>0);led.classList.toggle('unknown',!numeric(v));led.setAttribute('aria-label',label+': '+(!numeric(v)?'sin datos':v>0?'activo':'normal'))}
  const seconds=Math.floor(Math.max(0,Number(s.timer?.remaining)||0));text('timer',s.timer?.status==='finished'?'GAME OVER':[Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(v=>String(v).padStart(2,'0')).join(':'));$('timer').style.color=timerColor(s.timer);text('timerState',!s.timer?.configured?'Configura el tiempo desde la laptop':s.timer.status==='finished'?'Tiempo finalizado':s.timer.status==='running'?'En curso':s.timer.status==='paused'?'Pausado':'Listo para iniciar desde la laptop');
  alarm.observe(s.timer,s.timerAlarm?.output||'mobile');updateTimerControls(s);if(s.timerControl===true&&!s.timer?.configured)text('timerState','Pulsa Configurar para definir el tiempo');else if(s.timerControl===true&&s.timer?.status==='idle')text('timerState','Listo para iniciar');else if(s.timerControl!==true)text('timerState',$('timerState').textContent+' · Sólo lectura');
- const cores=$('cores');cores.replaceChildren();for(const core of(Array.isArray(s.cores)?s.cores:[])){const cell=document.createElement('div');cell.className='core';const value=document.createElement('strong');value.textContent=number(core.value,1)+'%';cell.append(value,document.createTextNode('CPU '+core.logicalIndex));cores.append(cell)}text('status',s.source==='Unavailable'?'Sin datos · revisa HWiNFO':'En vivo · '+new Date(s.timestamp).toLocaleTimeString('es-MX',{hour12:false}));$('status').classList.toggle('warning',s.source==='Unavailable');
+ const cores=$('cores');cores.replaceChildren();for(const core of(Array.isArray(s.cores)?s.cores:[])){const cell=document.createElement('div');cell.className='core';const value=document.createElement('strong');value.textContent=number(core.value,1)+'%';cell.append(value,document.createTextNode('CPU '+core.logicalIndex));cores.append(cell)}
 }
-let polling=false;
+let polling=false,lastReadingAt=null,lastReadingTime='',connectionLost=false;
+function refreshReadingAge(){
+ const stale=connectionLost&&lastReadingAt!==null;
+ $('grid').classList.toggle('telemetry-stale',stale);
+ $('readingAge').hidden=!stale&&!lastReadingTime;
+ if(stale){
+  const seconds=Math.max(0,Math.floor((Date.now()-lastReadingAt)/1000));
+  text('readingAge',' · Última lectura hace '+seconds+' s');
+ }else text('readingAge',lastReadingTime?' · '+lastReadingTime:'');
+}
+function showConnection(message,warning){
+ if($('connectionStatus').textContent!==message)text('connectionStatus',message);
+ $('status').classList.toggle('warning',warning);
+ refreshReadingAge();
+}
 async function poll(){
+ if(connectionLost)refreshReadingAge();
  if(polling)return;
  polling=true;const controller=new AbortController(),deadline=setTimeout(()=>controller.abort(),5000);
- try{const response=await fetch(location.pathname+'status',{cache:'no-store',signal:controller.signal});if(!response.ok)throw new Error();render(await response.json())}
- catch(e){text('status','Sin conexión · comprueba la laptop y tu red');$('status').classList.add('warning')}
+ try{
+  const response=await fetch(location.pathname+'status',{cache:'no-store',signal:controller.signal});
+  if(!response.ok)throw new Error();
+  const sample=await response.json();
+  render(sample);
+  const unavailable=sample.source==='Unavailable';
+  connectionLost=false;
+  lastReadingAt=unavailable?null:Date.now();
+  lastReadingTime=unavailable?'':new Date(sample.timestamp).toLocaleTimeString('es-MX',{hour12:false});
+  showConnection(unavailable?'Sin datos · revisa HWiNFO':'En vivo',unavailable);
+ }
+ catch(e){connectionLost=true;showConnection('Sin conexión · comprueba la laptop y tu red',true)}
  finally{clearTimeout(deadline);polling=false}
 }
-$('full').addEventListener('click',async()=>{try{await document.documentElement.requestFullscreen()}catch(e){text('status','Pantalla completa no disponible en este navegador')}});$('exit').addEventListener('click',async()=>{if(document.fullscreenElement)await document.exitFullscreen()});document.addEventListener('fullscreenchange',()=>{$('full').hidden=!!document.fullscreenElement;$('exit').hidden=!document.fullscreenElement;drawClock()});
+$('full').addEventListener('click',async()=>{try{await document.documentElement.requestFullscreen()}catch(e){if(!connectionLost)text('connectionStatus','Pantalla completa no disponible en este navegador')}});$('exit').addEventListener('click',async()=>{if(document.fullscreenElement)await document.exitFullscreen()});document.addEventListener('fullscreenchange',()=>{$('full').hidden=!!document.fullscreenElement;$('exit').hidden=!document.fullscreenElement;drawClock()});
 // Same 5 x 7 pixel patterns and colors as MatrixClock.lua.
 const digits=['11111/10001/10001/10001/10001/10001/11111','00100/01100/00100/00100/00100/00100/01110','11111/00001/00001/11111/10000/10000/11111','11111/00001/00001/11111/00001/00001/11111','10001/10001/10001/11111/00001/00001/00001','11111/10000/10000/11111/00001/00001/11111','11111/10000/10000/11111/10001/10001/11111','11111/00001/00010/00100/01000/01000/01000','11111/10001/10001/11111/10001/10001/11111','11111/10001/10001/11111/00001/00001/11111'].map(s=>s.split('/'));
 function drawClock(){const canvas=$('clockCanvas');if(!canvas||cards.get('clock').hidden)return;const r=canvas.getBoundingClientRect();if(!r.width||!r.height)return;const dpr=Math.min(devicePixelRatio||1,2);canvas.width=r.width*dpr;canvas.height=r.height*dpr;const ctx=canvas.getContext('2d');ctx.scale(dpr,dpr);const time=new Date().toLocaleTimeString('en-GB',{hour12:false});canvas.setAttribute('aria-label',time);const unit=Math.min(r.width/42,r.height/7),dot=unit*.68;let x=(r.width-41*unit)/2;const y=(r.height-7*unit)/2;for(const ch of time){if(ch===':'){ctx.fillStyle='#41ffaf';for(const row of[2,4])ctx.fillRect(x+unit*.5,y+row*unit,dot,dot);x+=3*unit;continue}const pattern=digits[Number(ch)];if(!pattern)continue;for(let row=0;row<7;row++)for(let col=0;col<5;col++){ctx.fillStyle=pattern[row][col]==='1'?'#41ffaf':'#142f37';ctx.fillRect(x+col*unit,y+row*unit,dot,dot)}x+=6*unit}}

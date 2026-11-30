@@ -45,12 +45,15 @@ local function parseColor(value)
     return {clamp(tonumber(red), 0, 255), clamp(tonumber(green), 0, 255), clamp(tonumber(blue), 0, 255)}
 end
 
-local function thermalLevel(value, coolLimit, hotLimit)
+local function thermalLevel(value, greenAt, orangeAt, redAt)
     if not value then return 0, 0 end
-    if value >= hotLimit then return 2, clamp((value - hotLimit) / 15 + 0.78, 0, 1) end
-    if value >= coolLimit then return 1, clamp(0.35 + (value - coolLimit) / (hotLimit - coolLimit) * 0.43, 0, 0.78) end
-    return 0, clamp((value - 30) / math.max(coolLimit - 30, 1) * 0.35, 0, 0.35)
+    if value >= redAt then return 4, clamp(0.78 + (value - redAt) / 15, 0.78, 1) end
+    if value >= orangeAt then return 3, 0.55 + (value - orangeAt) / (redAt - orangeAt) * 0.23 end
+    if value >= greenAt then return 2, 0.35 + (value - greenAt) / (orangeAt - greenAt) * 0.20 end
+    return 1, clamp((value - 30) / math.max(greenAt - 30, 1) * 0.35, 0, 0.35)
 end
+
+local thermalColors = {'ThermalBlue', 'ThermalGreen', 'ThermalOrange', 'ThermalRed'}
 
 local function updateThermalTargets()
     local gpuTemperature = measureValue('GPU_TEMP')
@@ -58,17 +61,21 @@ local function updateThermalTargets()
     local coreMaximum = measureValue('CORE_MAX')
     if coreMaximum and (not cpuTemperature or coreMaximum > cpuTemperature) then cpuTemperature = coreMaximum end
 
-    local gpuLevel, gpuPressure = thermalLevel(gpuTemperature, 55, 75)
-    local cpuLevel, cpuPressure = thermalLevel(cpuTemperature, 60, 85)
+    local gpuLevel, gpuPressure = thermalLevel(gpuTemperature,
+        tonumber(SKIN:GetVariable('ThermalGpuGreenAt', '51')),
+        tonumber(SKIN:GetVariable('ThermalGpuOrangeAt', '76')),
+        tonumber(SKIN:GetVariable('ThermalGpuRedAt', '84')))
+    local cpuLevel, cpuPressure = thermalLevel(cpuTemperature,
+        tonumber(SKIN:GetVariable('ThermalCpuGreenAt', '56')),
+        tonumber(SKIN:GetVariable('ThermalCpuOrangeAt', '83')),
+        tonumber(SKIN:GetVariable('ThermalCpuRedAt', '93')))
     local level = math.max(gpuLevel, cpuLevel)
     thermalPressure = math.max(gpuPressure, cpuPressure)
     if (measureValue('CPU_THERMAL_ALERT') or 0) >= 1 or (measureValue('GPU_THERMAL_ALERT') or 0) >= 1 then
-        level, thermalPressure = 2, 1
+        level, thermalPressure = 4, 1
     end
-    if not gpuTemperature and not cpuTemperature then targetColor = parseColor(SKIN:GetVariable('BackgroundParticleColor', '255,112,20'))
-    elseif level == 2 then targetColor = {255, 35, 45}
-    elseif level == 1 then targetColor = {255, 170, 35}
-    else targetColor = {55, 170, 255} end
+    if level == 0 then targetColor = parseColor(SKIN:GetVariable('BackgroundParticleColor', '255,112,20'))
+    else targetColor = parseColor(SKIN:GetVariable(thermalColors[level])) end
 
     local gpuUse = measureValue('GPU_USE')
     local cpuUse = measureValue('CPU_USE')

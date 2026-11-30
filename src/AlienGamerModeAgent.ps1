@@ -8,8 +8,11 @@ Import-Module (Join-Path $PSScriptRoot 'AlienGamer.MultiDisplay.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.UI.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.Process.psm1') -Force
 Import-Module (Join-Path $PSScriptRoot 'AlienGamer.Output.psm1') -Force
+Import-Module (Join-Path $PSScriptRoot 'AlienGamer.Support.psm1') -Force
 
 $appRoot = $PSScriptRoot
+$script:lastSupportFailure = 'None'
+$script:supportOpen = $false
 $dataRoot = Join-Path $env:LOCALAPPDATA 'AlienGamerMode'
 $configPath = Join-Path $dataRoot 'AlienGamerMode.json'
 $statePath = Join-Path $dataRoot 'agent-state.json'
@@ -376,6 +379,7 @@ function Show-DisplayLayoutEditor([switch]$MobileSetup) {
         $script:displayLayoutItem.Enabled=$false
         Write-AgentLog 'Editor multidisplay abierto sin bloquear la bandeja.'
     }catch{
+        $script:lastSupportFailure = 'EditorOpen'
         Write-AgentLog "No se pudo abrir el editor multidisplay: $($_.Exception.Message)"
         Clear-LayoutEditorReadyState
         (Show-AGMessage -Text $_.Exception.Message -Icon Error -English:($script:language -eq 'en-US'))|Out-Null
@@ -445,11 +449,13 @@ function Complete-DisplayLayoutEditor {
         }elseif($exitCode -notin @(1,2)){
             $details=if($script:layoutEditorErrorPath-and(Test-Path -LiteralPath $script:layoutEditorErrorPath)){(Get-Content -LiteralPath $script:layoutEditorErrorPath -Raw).Trim()}else{''}
             if(-not $details){$details=if($script:language-eq'en-US'){'The display editor could not be opened.'}else{'No se pudo abrir el editor de pantallas.'}}
+            $script:lastSupportFailure = 'EditorOpen'
             Write-AgentLog "El editor multidisplay termino con codigo ${exitCode}: $details"
             (Show-AGMessage -Text $details -Icon Error -English:($script:language -eq 'en-US'))|Out-Null
         }
     }catch{
         $detail=$_.Exception.ToString()
+        $script:lastSupportFailure = 'EditorApply'
         Write-AgentDiagnostic "APPLY failed stage=${stage}: $detail"
         try{Write-AgentLog "No se pudo completar el editor multidisplay en ${stage}: $detail"}catch{}
         if($script:displayLayoutItem){$script:displayLayoutItem.Enabled=$true}
@@ -473,6 +479,7 @@ function Apply-AgentLanguage {
     $script:configItem.Text = T 'tray.advancedConfiguration'
     $script:toolsItem.Text = T 'tray.tools'
     $script:logsItem.Text = T 'tray.openLogs'
+    $script:supportItem.Text = T 'tray.support'
     $script:exitItem.Text = T 'tray.closeApp'
     $script:spanishItem.Checked = $script:language -eq 'es-MX'
     $script:englishItem.Checked = $script:language -eq 'en-US'
@@ -676,6 +683,7 @@ function Start-Monitor {
         Update-TrayMenuState
         $script:tray.ShowBalloonTip(2500, 'AlienGamer Mode', (T 'dialog.monitorActivated'), [Windows.Forms.ToolTipIcon]::Info)
     } catch {
+        $script:lastSupportFailure = 'MonitorStart'
         Write-AgentLog "ERROR: $($_.Exception.Message)"
         Stop-Bridge
         if ($ownedHWiNFOTask) {
@@ -760,6 +768,7 @@ $toolsItem = $menu.Items.Add((T 'tray.tools'))
 $configItem = $toolsItem.DropDownItems.Add((T 'tray.advancedConfiguration'))
 $logsItem = $menu.Items.Add((T 'tray.openLogs'))
 [void]$menu.Items.Add('-')
+$supportItem = $menu.Items.Add((T 'tray.support'))
 $exitItem = $menu.Items.Add((T 'tray.closeApp'))
 Set-AGMenuTheme $menu
 
@@ -777,6 +786,7 @@ $script:timerSettingsItem = $timerSettingsItem
 $script:configItem = $configItem
 $script:toolsItem = $toolsItem
 $script:logsItem = $logsItem
+$script:supportItem = $supportItem
 $script:exitItem = $exitItem
 $script:layoutEditorProcess = $null
 $script:layoutEditorStartedAt = $null
@@ -796,6 +806,17 @@ $displayLayoutItem.Add_Click({ Show-DisplayLayoutEditor; Update-TrayMenuState })
 $timerSettingsItem.Add_Click({Start-AGHiddenProcess powershell.exe -ArgumentList ('-NoProfile -STA -ExecutionPolicy Bypass -File "'+(Join-Path $appRoot 'Configure-SessionTimer.ps1')+'" -RainmeterConfig "AlienGamerMode"')|Out-Null})
 $configItem.Add_Click({ Open-ConfigurationFile })
 $logsItem.Add_Click({ Start-Process explorer.exe -ArgumentList "`"$dataRoot`"" })
+$supportItem.Add_Click({
+    if ($script:supportOpen) { return }
+    $script:supportOpen = $true
+    try {
+        $monitorState = if (Test-MonitorActive) { 'Active' } else { 'Inactive' }
+        Show-AGSupportDialog -Language $script:language -AppRoot $appRoot -Monitor $monitorState `
+            -HWiNFOPath $hwinfo -RainmeterPath $rainmeter -Failure $script:lastSupportFailure
+    } catch {
+        (Show-AGMessage -Text (T 'support.openError') -Icon Error -English:($script:language -eq 'en-US')) | Out-Null
+    } finally { $script:supportOpen = $false }
+})
 $exitItem.Add_Click({ Stop-Monitor; $tray.Visible=$false; [Windows.Forms.Application]::Exit() })
 
 $script:lastPowerLineStatus=[Windows.Forms.SystemInformation]::PowerStatus.PowerLineStatus
@@ -822,6 +843,7 @@ $eventTimer.Add_Tick({
         Update-TrayMenuState
         Ensure-MonitorPosition
     }catch{
+        $script:lastSupportFailure = 'AgentLoop'
         Write-AgentLog "Error controlado en el ciclo de bandeja: $($_.Exception.ToString())"
     }
 })

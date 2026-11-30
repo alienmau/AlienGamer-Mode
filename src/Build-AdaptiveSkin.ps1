@@ -236,7 +236,8 @@ $text = [regex]::Replace($text, '(?ms)(^\[MeterCoresLegend\].*?^Text=)[^\r\n]*',
 $coreSectionPattern = '(?ms)^\[(?:CORETEMP|COREUSE|Outline_CORE|BG_CORETEMP|Ring_CORETEMP|Value_CORETEMP|Label_CORETEMP|Use_CORETEMP)\d+\].*?(?=^\[|\z)'
 $text = [regex]::Replace($text, $coreSectionPattern, '')
 
-foreach ($measureName in @('GPU_TEMP','GPU_USE','CPU_TEMP','CPU_USE','SSD_TEMP','CORE_MAX','VRAM_USED_MB','VRAM_FREE_MB','FPS_GAME')) {
+foreach ($measureName in @('GPU_TEMP','GPU_USE','CPU_TEMP','CPU_USE','SSD_TEMP','CORE_MAX','VRAM_USED_MB','VRAM_FREE_MB','FPS_GAME',
+    'Display_GPU_TEMP','Display_CPU_TEMP','Display_SSD_TEMP','Display_CORE_MAX')) {
     $sectionPattern = '(?ms)(^\[' + $measureName + '\].*?)(?=^\[|\z)'
     $text = [regex]::Replace($text, $sectionPattern, {
         param($match)
@@ -263,7 +264,13 @@ if ($coreCount -gt 0) {
         $rowOffset = if ($row -eq 0) { 35 } else { 5 }
         $y = [Math]::Round($top + $row * $cellH + $rowOffset)
         $cx = [Math]::Round($x + $size / 2)
-        $labelY = [Math]::Round($y + $size + 17)
+        $cy = [Math]::Round($y + $size / 2)
+        # Keep the caption clear of the ring when the processor grid is dense.
+        $labelInside = $size -ge 96
+        $valueY = if ($labelInside) { $cy - 4 } else { $cy }
+        $labelY = if ($labelInside) { $cy + 9 } else { $y + $size + 15 }
+        $valueSize = if ($size -lt 70) { 10 } else { 12 }
+        $unitSize = if ($size -lt 70) { 7 } else { 8 }
         $color = if ($core.type -eq 'performance') { '#PCore#' } elseif ($core.type -eq 'efficiency') { '#ECore#' } else { '#Green#' }
         $prefix = if ($core.type -eq 'performance') { 'P-CORE' } elseif ($core.type -eq 'efficiency') { 'E-CORE' } else { 'CORE' }
         $index = [int]$core.logicalIndex
@@ -314,12 +321,14 @@ AntiAlias=1
 Meter=String
 MeasureName=COREUSE$i
 X=$cx
-Y=$([Math]::Round($y+$size/2))
+Y=$valueY
 StringAlign=CenterCenter
 Text=%1%
+InlineSetting=Size | $unitSize
+InlinePattern=%$
 NumOfDecimals=1
 FontFace=Segoe UI Semibold
-FontSize=13
+FontSize=$valueSize
 FontColor=#Text#
 AntiAlias=1
 
@@ -331,7 +340,7 @@ StringAlign=CenterCenter
 Text=$prefix $index
 FontFace=Segoe UI
 StringStyle=Bold
-FontSize=10
+FontSize=9
 FontColor=255,255,255,255
 AntiAlias=1
 "@)

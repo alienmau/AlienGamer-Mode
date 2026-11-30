@@ -1,4 +1,8 @@
-﻿param([switch]$NoLaunch,[string]$Language = 'es-MX')
+﻿param(
+    [switch]$NoLaunch,
+    [string]$Language = 'es-MX',
+    [ValidatePattern('\A[0-9]{1,5}(?:\.[0-9]{1,5}){2}\z')][string]$ProductVersion
+)
 
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms
@@ -9,6 +13,7 @@ $principal = New-Object Security.Principal.WindowsPrincipal($identity)
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) {
     $arguments = "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$PSCommandPath`" -Language `"$Language`""
     if ($NoLaunch) { $arguments += ' -NoLaunch' }
+    if ($ProductVersion) { $arguments += " -ProductVersion $ProductVersion" }
     Start-Process powershell.exe -Verb RunAs -WindowStyle Hidden -ArgumentList $arguments
     exit
 }
@@ -427,6 +432,9 @@ $installButton.Add_Click({
         # Existing taskbar pins survive reinstalling the normal shortcuts.
         & (Join-Path $sourceRoot 'Repair-AlienGamerShortcuts.ps1') -InstallRoot $installRoot | Out-Null
 
+        if ($ProductVersion) {
+            [IO.File]::WriteAllText((Join-Path $installRoot 'product-version.txt'),$ProductVersion,[Text.Encoding]::ASCII)
+        }
         $status.Text=T 'installer.finished'; $form.Refresh()
         $completion = T 'installer.complete'
         if (-not $NoLaunch) { $completion += "`r`n`r`n$(T 'installer.launchNotice')" }

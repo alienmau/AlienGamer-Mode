@@ -1,5 +1,5 @@
 ﻿#define MyAppName "AlienGamer Mode"
-#define MyAppVersion "1.9.1"
+#define MyAppVersion "1.9.3"
 #define MyAppPublisher "Alienmau"
 
 [Setup]
@@ -45,4 +45,4 @@ Source: "..\src\*"; DestDir: "{tmp}\AlienGamerMode\src"; Flags: ignoreversion re
 Source: "Install-AlienGamerMode.ps1"; DestDir: "{tmp}\AlienGamerMode\installer"; Flags: ignoreversion deleteafterinstall
 
 [Run]
-Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{tmp}\AlienGamerMode\installer\Install-AlienGamerMode.ps1"" -Language ""{language}"""; StatusMsg: "{cm:Configuring}"; Flags: waituntilterminated
+Filename: "{sys}\WindowsPowerShell\v1.0\powershell.exe"; Parameters: "-NoProfile -WindowStyle Hidden -ExecutionPolicy Bypass -File ""{tmp}\AlienGamerMode\installer\Install-AlienGamerMode.ps1"" -Language ""{language}"" -ProductVersion {#MyAppVersion}"; StatusMsg: "{cm:Configuring}"; Flags: waituntilterminated

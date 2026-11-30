@@ -35,7 +35,9 @@ try{
     $release=$null
     try{$release=Request-GitHub GET "$api/releases/tags/$Tag" $null}catch{if([int]$_.Exception.Response.StatusCode-ne404){throw}}
     $body=Get-Content -LiteralPath $notes -Raw -Encoding UTF8
-    if(-not$release){$release=Request-GitHub POST "$api/releases" @{tag_name=$Tag;target_commitish=$commit;name="AlienGamer Mode $version - Stability and security / Estabilidad y seguridad";body=$body;draft=$true;prerelease=$false}}
+    $title=($body -split '\r?\n',2)[0] -replace '^#\s+',''
+    if(-not$release){$release=Request-GitHub POST "$api/releases" @{tag_name=$Tag;target_commitish=$commit;name=$title;body=$body;draft=$true;prerelease=$false}}
+    elseif(-not$release.draft){throw 'The release is already public. Verify it without editing published assets.'}
     else{$release=Request-GitHub PATCH "$api/releases/$($release.id)" @{body=$body}}
     $uploadBase=($release.upload_url-split'\{')[0]
     if(-not$uploadBase.StartsWith('https://uploads.github.com/repos/alienmau/AlienGamer-Mode/releases/')){throw 'Unexpected upload destination.'}
