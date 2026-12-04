@@ -24,6 +24,7 @@ Import-Module (Join-Path $sourceRoot 'AlienGamer.Localization.psm1') -Force
 Import-Module (Join-Path $sourceRoot 'AlienGamer.UI.psm1') -Force
 Import-Module (Join-Path $sourceRoot 'AlienGamer.Output.psm1') -Force
 Import-Module (Join-Path $sourceRoot 'AlienGamer.InstallationSecurity.psm1') -Force
+Import-Module (Join-Path $sourceRoot 'AlienGamer.Process.psm1') -Force
 $Language = Resolve-AGLanguage $Language
 $ui = Get-AGTranslations -Language $Language -LocalesRoot (Join-Path $sourceRoot 'locales')
 function T([string]$Path) { return Get-AGText -Translations $ui -Path $Path }
@@ -95,7 +96,15 @@ function Get-RainmeterSkinRoot {
     return Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'Rainmeter\Skins'
 }
 
+function Get-ReusableHWiNFO {
+    $running = [bool](Get-Process HWiNFO64 -ErrorAction SilentlyContinue)
+    if ($running -and !(Wait-AGSensorMemory 1000)) { throw (T 'installer.externalSensorMemory') }
+    return $running
+}
+
 function Backup-And-RemovePreviousEditions {
+    # Reject an unusable running sensor before stopping or changing the previous installation.
+    [void](Get-ReusableHWiNFO)
     $stamp = Get-Date -Format 'yyyyMMdd-HHmmss'
     $backupRoot = Join-Path $env:LOCALAPPDATA "AlienGamerModeLegacyBackup\$stamp"
     $previewData = Join-Path $env:LOCALAPPDATA 'AlienGamerModeUniversal'
@@ -104,39 +113,13 @@ function Backup-And-RemovePreviousEditions {
     $officialSkin = Join-Path $skinRoot 'AlienGamerMode'
     $previewSkin = Join-Path $skinRoot 'AlienGamerModeUniversal'
 
-    # Solicita primero un cierre cooperativo del agente. Esto funciona incluso
-    # cuando WMI no puede leer la línea de comandos de un proceso anterior.
-    try {
-        $createdStopEvent=$false
-        $agentStopEvent=[Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::AutoReset,'Local\AlienGamerMode.Stop',[ref]$createdStopEvent)
-        if(-not $createdStopEvent){[void]$agentStopEvent.Set();Start-Sleep -Milliseconds 1200}
-        $agentStopEvent.Dispose()
-    } catch { }
-    # Detiene agentes, puentes y tareas anteriores antes de sustituir archivos.
-    foreach ($root in @($dataRoot,$previewData)) {
-        $pidFile = Join-Path $root 'bridge.pid'
-        if (Test-Path -LiteralPath $pidFile) {
-            try { Stop-Process -Id ([int](Get-Content -LiteralPath $pidFile -Raw)) -Force -ErrorAction SilentlyContinue } catch { }
-        }
-        try { 'stop' | Set-Content -LiteralPath (Join-Path $root 'stop-hwinfo.signal') -Encoding ASCII } catch { }
-    }
-    try {
-        Get-CimInstance Win32_Process | Where-Object {
-            $_.Name -match 'powershell' -and $_.CommandLine -match 'AlienGamerMode(?:Universal)?Agent\.ps1|AlienGamerEventRecorder\.ps1'
-        } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
-    } catch { }
-    # Una grabación iniciada antes de actualizar conserva el script viejo en
-    # memoria. Se detiene sin finalizarla: el CSV queda intacto para recuperación
-    # y se eliminan únicamente los archivos de control de la sesión interrumpida.
-    Remove-Item -LiteralPath (Join-Path $dataRoot 'recording-state.json'),(Join-Path $dataRoot 'recording.stop'),(Join-Path $dataRoot 'event-prebuffer-state.json'),(Join-Path $dataRoot 'event-prebuffer.stop') -Force -ErrorAction SilentlyContinue
-    foreach ($taskName in @('AlienGamerMode-On','AlienGamerMode-Off','AlienGamerModeUniversal-HWiNFO','AlienGamerMode-HWiNFO')) {
-        Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-        Unregister-ScheduledTask -TaskName $taskName -Confirm:$false -ErrorAction SilentlyContinue
-    }
-    if (Test-Path -LiteralPath $rainmeterPath) {
-        & $rainmeterPath '!DeactivateConfig' 'AlienGamerMode'
-        & $rainmeterPath '!DeactivateConfig' 'AlienGamerModeUniversal'
-    }
+    $registeredTask = Get-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO' -TaskPath '\' -ErrorAction SilentlyContinue
+    if ($registeredTask -and !(Get-AGSensorTask $installRoot)) { throw (T 'installer.sensorTaskNotOwned') }
+    Stop-AGInstallationWorkers $installRoot $dataRoot
+    if (!(Stop-AGSensorTask $installRoot $dataRoot)) { throw (T 'installer.sensorStopTimeout') }
+    # The owned task may have exited, or an external instance may have appeared during shutdown.
+    $externalHWiNFO = Get-ReusableHWiNFO
+    Disable-AGRainmeterViews $dataRoot
 
     $itemsToArchive = @(
         @{ Path=(Join-Path $dataRoot 'AlienGamerMode.json'); Name='Configuracion-Anterior.json' },
@@ -192,7 +175,8 @@ function Backup-And-RemovePreviousEditions {
         (Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\AlienGamer Mode')
     )) { if (Test-Path -LiteralPath $folder) { Remove-Item -LiteralPath $folder -Recurse -Force } }
 
-    return $(if (Test-Path -LiteralPath $backupRoot) { $backupRoot } else { $null })
+    $backupPath = if (Test-Path -LiteralPath $backupRoot) { $backupRoot }
+    return @{ BackupPath = $backupPath; ExternalHWiNFO = $externalHWiNFO }
 }
 
 $form = New-Object Windows.Forms.Form
@@ -300,7 +284,9 @@ $installButton.Add_Click({
             $previousConfig=Get-Content -LiteralPath $previousConfigPath -Raw -Encoding UTF8|ConvertFrom-Json
             if($previousConfig.PSObject.Properties['mobileView']){$previousMobile=$previousConfig.mobileView}
         }
-        $legacyBackup = Backup-And-RemovePreviousEditions
+        $maintenance = Backup-And-RemovePreviousEditions
+        $legacyBackup = $maintenance.BackupPath
+        $externalHWiNFO = $maintenance.ExternalHWiNFO
         New-Item -ItemType Directory -Path $installRoot,$dataRoot -Force | Out-Null
         # Program files are immutable to standard users; writable state stays
         # in LocalAppData, separate from the elevated sensor task executable.
@@ -357,14 +343,10 @@ $installButton.Add_Click({
         $config | ConvertTo-Json -Depth 20 | Set-Content $configPath -Encoding UTF8
 
         $hwinfoIni = Join-Path (Split-Path $hwinfoPath -Parent) 'HWiNFO64.INI'
-        if (Get-Process HWiNFO64 -ErrorAction SilentlyContinue) {
-            $answer = (Show-AGMessage -Owner $form -Text (T 'installer.hwinfoOpen') -Title (T 'installer.prepareHWiNFO') -Buttons YesNo -Icon Question)
-            if ($answer -ne [Windows.Forms.DialogResult]::Yes) { throw (T 'installer.installCancelled') }
-            Stop-Process -Name HWiNFO64 -Force
-            Start-Sleep -Milliseconds 600
+        if (!$externalHWiNFO) {
+            if (Test-Path $hwinfoIni) { Copy-Item $hwinfoIni "$hwinfoIni.AlienGamerMode.bak" -Force }
+            foreach ($pair in @(@('SensorsOnly','1'),@('SensorsSM','1'),@('OpenSystemSummary','0'),@('OpenSensors','1'),@('MinimalizeMainWnd','1'),@('MinimalizeSensors','1'),@('ShowWelcomeAndProgress','0'),@('MinimalizeSensorsClose','1'))) { Set-IniSetting $hwinfoIni $pair[0] $pair[1] }
         }
-        if (Test-Path $hwinfoIni) { Copy-Item $hwinfoIni "$hwinfoIni.AlienGamerMode.bak" -Force }
-        foreach ($pair in @(@('SensorsOnly','1'),@('SensorsSM','1'),@('OpenSystemSummary','0'),@('OpenSensors','1'),@('MinimalizeMainWnd','1'),@('MinimalizeSensors','1'),@('ShowWelcomeAndProgress','0'),@('MinimalizeSensorsClose','1'))) { Set-IniSetting $hwinfoIni $pair[0] $pair[1] }
 
         $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
         # El host GUI conserva la elevacion y el cierre de sensores sin consola.
@@ -401,18 +383,19 @@ $installButton.Add_Click({
 
         # Verifica la tarea durante la instalacion para no reportar exito si
         # Windows no puede iniciar HWiNFO con elevacion.
-        Start-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO'
-        $taskDeadline = [DateTime]::UtcNow.AddSeconds(10)
-        while (-not (Get-Process HWiNFO64 -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $taskDeadline) {
-            Start-Sleep -Milliseconds 250
+        if (!$externalHWiNFO) {
+            if (!(Get-AGSensorTask $installRoot)) { throw (T 'installer.sensorTaskNotOwned') }
+            Remove-Item -LiteralPath (Join-Path $dataRoot 'stop-hwinfo.signal') -Force -ErrorAction SilentlyContinue
+            Start-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO' -TaskPath '\'
+            try {
+                if (!(Wait-AGSensorMemory 15000)) {
+                    $taskResult = (Get-ScheduledTaskInfo -TaskName 'AlienGamerMode-HWiNFO' -TaskPath '\').LastTaskResult
+                    throw ('{0} (0x{1:X8}).' -f (T 'installer.hwinfoTaskFailed'),$taskResult)
+                }
+            } finally {
+                if (!(Stop-AGSensorTask $installRoot $dataRoot)) { throw (T 'installer.sensorStopTimeout') }
+            }
         }
-        if (-not (Get-Process HWiNFO64 -ErrorAction SilentlyContinue)) {
-            $taskResult = (Get-ScheduledTaskInfo -TaskName 'AlienGamerMode-HWiNFO').LastTaskResult
-            throw ('{0} (0x{1:X8}).' -f (T 'installer.hwinfoTaskFailed'),$taskResult)
-        }
-        Stop-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO' -ErrorAction SilentlyContinue
-        Stop-Process -Name HWiNFO64 -Force -ErrorAction SilentlyContinue
-        Start-Sleep -Milliseconds 500
 
         $launcher = Join-Path $installRoot 'AlienGamerModeLauncher.vbs'
         $wscript = "$env:SystemRoot\System32\wscript.exe"

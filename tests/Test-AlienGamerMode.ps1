@@ -47,6 +47,7 @@ $recorderSource = Get-Content (Join-Path $root 'src\AlienGamerEventRecorder.ps1'
 $commandSource = Get-Content (Join-Path $root 'src\AlienGamerModeCommand.ps1') -Raw
 $launcherSource = Get-Content (Join-Path $root 'src\AlienGamerModeLauncher.vbs') -Raw
 $fallbackStopSource = Get-Content (Join-Path $root 'src\Stop-AlienGamerMode.ps1') -Raw
+$processSource = Get-Content (Join-Path $root 'src\AlienGamer.Process.psm1') -Raw
 $layoutEditorSource = Get-Content (Join-Path $root 'src\Show-AlienGamerLayoutEditor.ps1') -Raw
 $multiDisplayBuildSource = Get-Content (Join-Path $root 'src\Build-MultiDisplaySkins.ps1') -Raw
 Assert ($installerSource -notmatch 'New-ScheduledTaskAction[^\r\n]+-WorkingDirectory') 'La tarea elevada no debe depender de WorkingDirectory.'
@@ -59,7 +60,7 @@ Assert ($innoSource -match '(?m)^#define MyAppVersion "\d+\.\d+\.\d+"\s*$' -and 
 Assert ($installerSource -match "session-timer-\*\.txt" -and $installerSource -match 'Temporizadores-Anteriores' -and $installerSource -match 'Copy-Item -LiteralPath \$timerState\.FullName' -and $installerSource -match 'Remove-Item -LiteralPath \$timerState\.FullName') 'La instalación no reinicia y respalda los estados del temporizador.'
 Assert ($installerSource -match "Configuracion-Anterior\.json" -and $installerSource -match 'Copy-Item -LiteralPath \$defaultConfig -Destination \$configPath -Force' -and $installerSource -match "layoutPreset = 'full-horizontal'" -and $installerSource -match "moduleProperty.Name -ne 'timer'") 'La instalación no garantiza un diseño completo limpio con temporizador optativo o no respalda la configuración anterior.'
 Assert ($installerSource -match 'Join-Path \$dataRoot ''DisplayProfiles''' -and $installerSource -match 'Join-Path \$dataRoot ''GeneratedSkin''' -and $installerSource -match 'Join-Path \$dataRoot ''display-manifest\.json''') 'La instalación limpia conserva artefactos visuales generados por una versión anterior.'
-Assert ($installerSource -match 'AlienGamerEventRecorder\\\.ps1' -and $installerSource -match 'recording-state\.json' -and $installerSource -match 'event-prebuffer-state\.json') 'La actualización no detiene grabadores antiguos ni limpia su estado de control.'
+Assert ($installerSource -match 'Stop-AGInstallationWorkers' -and $uninstallerSource -match 'Stop-AGInstallationWorkers' -and $processSource -match 'Stop-AGRecorderWorker' -and $processSource -match 'still finalizing a recording' -and $installerSource -notmatch 'Stop-Process') 'La actualización o desinstalación no respeta el cierre coordinado de los grabadores.'
 Assert ($installerSource -match 'installer\.uninstallShortcut' -and $installerSource -match 'installedDocs') 'El paquete no instala documentación o acceso de desinstalación.'
 Assert ($installerSource -match '(?s)\$form\.ShowDialog\(\).*?if \(\$script:launchAfterClose\)' -and $installerSource -notmatch '\$taskbarCheck\.Checked\) \{ \[Windows\.Forms\.MessageBox\]::Show\(''Windows 11') 'El agente o los avisos todavía pueden superponerse al instalador.'
 Assert ($innoSource -match '-WindowStyle Hidden' -and $innoSource -notmatch 'Flags:[^\r\n]*runhidden' -and $installerSource -match '\$form\.TopMost\s*=\s*\$true') 'El empaquetador puede ocultar nuevamente el formulario de configuración.'
@@ -123,6 +124,33 @@ $vramDiscovery|ConvertTo-Json -Depth 8|Set-Content -LiteralPath $vramDiscoveryPa
 & (Join-Path $root 'src\Resolve-AlienGamerProfile.ps1') -DiscoveryPath $vramDiscoveryPath -ConfigPath (Join-Path $root 'config\AlienGamerMode.default.json') -OutputPath $vramProfilePath|Out-Null
 $vramProfile=Get-Content $vramProfilePath -Raw|ConvertFrom-Json
 Assert ($vramProfile.mappings.vramUsed.key -eq 'dgpu-used' -and $vramProfile.mappings.vramFree.key -eq 'dgpu-free') 'VRAM mezcla sensores de iGPU y dGPU y queda en -1.'
+
+$vramDiscovery.cpu.physicalCores = 3
+$vramDiscovery.cpu.logicalProcessors = 3
+$vramDiscovery.computer = @{name='Core Power Test'}
+$cpuSensor = 'CPU [#0]: Test CPU'
+$vramDiscovery.hwinfoInventory += @(
+    @{Key='load-0'; Sensor=$cpuSensor; Label='P-core 0 Usage'; Unit='%'; Value=20},
+    @{Key='load-1'; Sensor=$cpuSensor; Label='P-core 1 Usage'; Unit='%'; Value=40},
+    @{Key='load-2'; Sensor=$cpuSensor; Label='E-core 2 Usage'; Unit='%'; Value=60},
+    @{Key='limit-0'; Sensor="${cpuSensor}: DTS"; Label='P-core 0 Power Limit Exceeded'; Unit='Yes/No'; Value=1},
+    @{Key='wrong-package'; Sensor='CPU [#1]: Test CPU: DTS'; Label='P-core 0 Power Limit Exceeded'; Unit='Yes/No'; Value=0},
+    @{Key='limit-1a'; Sensor="${cpuSensor}: DTS"; Label='P-core 1 Power Limit Exceeded'; Unit='Yes/No'; Value=1},
+    @{Key='limit-1b'; Sensor="${cpuSensor}: DTS"; Label='P-core 1 Power Limit Exceeded'; Unit='Yes/No'; Value=1},
+    @{Key='watts-2'; Sensor="${cpuSensor}: DTS"; Label='E-core 2 Power Limit Exceeded'; Unit='W'; Value=1}
+)
+$corePowerDiscoveryPath = Join-Path $testRoot 'core-power-discovery.json'
+$corePowerProfilePath = Join-Path $testRoot 'core-power-profile.json'
+$vramDiscovery | ConvertTo-Json -Depth 8 | Set-Content $corePowerDiscoveryPath -Encoding UTF8
+$corePowerProfile = & (Join-Path $root 'src\Resolve-AlienGamerProfile.ps1') -DiscoveryPath $corePowerDiscoveryPath -ConfigPath (Join-Path $root 'config\AlienGamerMode.default.json') -OutputPath $corePowerProfilePath
+Assert ($corePowerProfile.cores.Count -eq 3 -and $corePowerProfile.cores[0].powerLimit.key -eq 'limit-0') 'El límite de potencia de núcleo debe estar asociado al sensor del mismo paquete.'
+Assert (!$corePowerProfile.cores[1].powerLimit -and !$corePowerProfile.cores[2].powerLimit) 'El aura admite un sensor ambiguo o una unidad no booleana.'
+$corePowerSkin = & (Join-Path $root 'src\Build-AdaptiveSkin.ps1') -ProfilePath $corePowerProfilePath -OutputDirectory (Join-Path $testRoot 'CorePowerSkin')
+$corePowerIni = Get-Content $corePowerSkin.output -Raw
+$glow = [regex]::Match($corePowerIni, '(?ms)^\[CorePowerGlow0\].*?(?=^\[|\z)').Value
+Assert ($corePowerIni -match '(?m)^URL=http://127\.0\.0\.1:\d+/skin/core-power\r?$' -and $corePowerIni -match '(?ms)^\[COREPOWER0\].*?^StringIndex=18\r?$') 'La skin no lee el campo de potencia del núcleo correcto.'
+Assert ($glow -match '(?m)^Hidden=.*\[COREPOWER0\].*<> 1' -and $glow -match '(?m)^Group=.*Module_processors' -and $corePowerIni -notmatch '(?m)^\[CorePowerGlow[12]\]') 'El aura se genera para un núcleo sin lectura válida o queda fuera de su módulo.'
+
 $syntheticProfile = [ordered]@{
     schemaVersion=2; language='es-MX'; bridgePort=27843; unavailableValue=-1
     computer=[ordered]@{manufacturer='Equipo';model='Prueba';name='TEST'}
@@ -202,7 +230,7 @@ if(Test-Path (Join-Path $root 'assets\AlienGamerSensorHost.exe')){
     Assert ([BitConverter]::ToUInt16($hostBytes,$peOffset+24+68) -eq 2) 'El host de sensores debe ser GUI, no consola.'
 }
 Assert ($installerSource -match '\$wscript' -and $installerSource -match 'AlienGamerModeLauncher\.vbs' -and $installerSource -notmatch 'New-Shortcut \$desktopLink \$powershell \$args') 'Los accesos directos todavía hospedan el agente en una consola de PowerShell.'
-Assert ($commandSource -match 'AddSeconds\(12\)' -and $commandSource -match 'Stop-AlienGamerMode\.ps1' -and $commandSource -match 'bridgeAlive' -and $fallbackStopSource -match 'Stop-Process -Name Rainmeter' -and $fallbackStopSource -match 'Stop-Process -Name HWiNFO64') 'OFF no comprueba el cierre real de los procesos o carece de limpieza independiente.'
+Assert ($commandSource -match 'AddSeconds\(12\)' -and $commandSource -match 'Stop-AlienGamerMode\.ps1' -and $commandSource -match 'Get-AGBridgeProcess' -and $fallbackStopSource -match 'Stop-AGBridge' -and $fallbackStopSource -match 'Disable-AGRainmeterViews' -and $fallbackStopSource -notmatch 'Stop-Process') 'OFF no limita el cierre a los procesos y vistas de AlienGamer.'
 Assert ($agentSource -match 'if \(\$stopEvent\.WaitOne\(0\) -or \(Test-StopRequest\)\) \{ Stop-Monitor \}') 'El agente no procesa la solicitud de OFF mediante la misma función que el menú de bandeja.'
 Assert ($recorderSource -match "LOCALAPPDATA 'AlienGamerMode'" -and $recorderSource -match "Status = 'recording'" -and $recorderSource -match "Status = 'finalizing'") 'La grabación no conserva un estado compartido y persistente.'
 Assert ($recorderSource -match 'preEventBufferSeconds' -and $recorderSource -match 'BufferWorker' -and $recorderSource -match 'MarkIncident' -and $recorderSource -match 'Get-StabilityMetrics' -and $recorderSource -match 'Datos_brutos' -and $recorderSource -match 'Protect-SystemMetadata') 'Event Intelligence no incorpora búfer previo, incidentes, estabilidad, datos brutos y privacidad.'
@@ -347,20 +375,39 @@ $syntheticProfile | ConvertTo-Json -Depth 8 | Set-Content $englishProfilePath -E
 $englishIni = Get-Content (Join-Path $englishSkinRoot 'AlienGamerMode.ini') -Raw
 Assert ($englishIni -match 'LIVE THERMAL MONITOR' -and $englishIni -match 'SYSTEM USAGE' -and $englishIni -match 'PHYSICAL CORES' -and $englishIni -match 'RECORD EVENT' -and $englishIni -match 'LOW FLUIDITY') 'La skin inglesa conserva textos en español o no se generó correctamente.'
 Assert ($englishIni -notmatch 'MONITOR TÉRMICO|USO DEL SISTEMA|NÚCLEOS FÍSICOS|GRABAR EVENTO|BAJA FLUIDEZ') 'La skin inglesa contiene textos visibles importantes sin traducir.'
+foreach ($component in 'CPU','GPU') {
+    $section = '(?ms)^\[PowerLimit_' + $component + '\].*?(?=^\[|\z)'
+    $spanishLegend = [regex]::Match($layoutIni, $section).Value
+    $englishLegend = [regex]::Match($englishIni, $section).Value
+    $sensorCondition = "Hidden=([${component}_POWER_ALERT] <> 1)"
+    $ring = [regex]::Match($layoutIni, "(?ms)^\[Ring_${component}_TEMP\].*?(?=^\[|\z)").Value
+    $ringTransform = [regex]::Match($ring, '(?m)^TransformationMatrix=[^\r\n]+').Value
+    Assert ($spanishLegend -match '(?m)^Text=Lím\. potencia\r?$' -and $englishLegend -match '(?m)^Text=Power limit\r?$') "Falta la traducción de la leyenda de potencia de $component."
+    Assert ($spanishLegend.Contains($sensorCondition) -and $spanishLegend -match '(?m)^DynamicVariables=1\r?$') "La leyenda de $component no sigue su señal de potencia."
+    Assert ($ringTransform -and $spanishLegend.Contains($ringTransform) -and $spanishLegend -match '(?m)^Group=.*Module_temperatures') "La leyenda de $component no acompaña el diseño de su anillo."
+}
 
 $syntheticProfile.language = 'es-MX'
 $syntheticProfile.features.processorPanelVisible = $false
 $syntheticProfile.features.performancePanelVisible = $false
 $syntheticProfile.features.clock = $false
+$customView.modules.temperatures.visible = $false
+$customView.modules.performance.visible = $false
+$syntheticProfile | Add-Member NoteProperty layout $customView -Force
 $hiddenProfilePath = Join-Path $testRoot 'profile-hidden.json'
 $hiddenSkinRoot = Join-Path $testRoot 'HiddenSkin\AlienGamerMode'
-$syntheticProfile | ConvertTo-Json -Depth 8 | Set-Content $hiddenProfilePath -Encoding UTF8
+$syntheticProfile | ConvertTo-Json -Depth 12 | Set-Content $hiddenProfilePath -Encoding UTF8
 & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $root 'src\Build-AdaptiveSkin.ps1') -ProfilePath $hiddenProfilePath -OutputDirectory $hiddenSkinRoot | Out-Null
 $hiddenIni = Get-Content (Join-Path $hiddenSkinRoot 'AlienGamerMode.ini') -Raw
 Assert ($hiddenIni -match '(?ms)^\[Block_CORES\].*?^Hidden=1\r?$' -and $hiddenIni -match '(?ms)^\[Outline_CORE0\].*?^Hidden=1\r?$') 'Ocultar Procesadores / carga no afecta todo el módulo.'
 Assert ($hiddenIni -match '(?ms)^\[GameStatusBackground\].*?^Hidden=1\r?$' -and $hiddenIni -match '(?ms)^\[FPSValue\].*?^Hidden=1\r?$' -and $hiddenIni -match '(?ms)^\[AlertCPUActive\].*?^Hidden=1\r?$') 'Ocultar FPS y alertas no afecta todo el panel flotante.'
 Assert ($hiddenIni -match '(?ms)^\[ClockDigit1\].*?^Hidden=1\r?$' -and $hiddenIni -match '(?ms)^\[ClockColons\].*?^Hidden=1\r?$') 'Ocultar el reloj no afecta todos sus elementos.'
+foreach ($component in 'CPU','GPU') {
+    $legend = [regex]::Match($hiddenIni, "(?ms)^\[PowerLimit_${component}\].*?(?=^\[|\z)").Value
+    Assert ($legend -match '(?m)^Hidden=1\r?$') "La leyenda de $component sigue visible al ocultar el módulo de temperaturas."
+}
 
+$syntheticProfile.PSObject.Properties.Remove('layout')
 $syntheticProfile.features.processorPanelVisible = $true
 $syntheticProfile.features.performancePanelVisible = $true
 $syntheticProfile.features.clock = $true

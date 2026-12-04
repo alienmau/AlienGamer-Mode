@@ -9,7 +9,7 @@ foreach($name in @('Clear-LayoutEditorReadyState','Complete-DisplayLayoutEditor'
 $script:kills=0;$script:messages=0;$script:disposed=0;$script:applied=0
 function Write-AgentLog($Message){}
 function Write-AgentDiagnostic($Message){if($Message-eq'APPLY complete'){$script:applied++}}
-function Stop-Process {param($Id,[switch]$Force,$ErrorAction)$script:kills++;$script:layoutEditorProcess.HasExited=$true;$script:layoutEditorProcess.ExitCode=-1}
+function Stop-AGOwnedProcess {param($Process,$TimeoutMs,$ForceReason)$script:kills++;$Process.HasExited=$true;$Process.ExitCode=-1;return $true}
 function Test-MonitorActive {return $false}
 function Show-AGMessage {param($Text,$Icon,$English)$script:messages++}
 $script:language='es-MX';$script:tray=$null;$script:displayLayoutItem=[pscustomobject]@{Enabled=$false}
@@ -35,7 +35,7 @@ if($script:kills-ne1-or$script:messages-ne1-or$script:disposed-ne2){throw 'Start
 # A termination/pipe flush that has not completed must preserve ownership for retry.
 $process.HasExited=$false;$process.ExitCode=0
 $process|Add-Member ScriptMethod WaitForExit {param($Timeout)if($null-eq$Timeout){throw 'Unbounded wait is forbidden.'};return $false} -Force
-function Stop-Process {param($Id,[switch]$Force,$ErrorAction)$script:kills++}
+function Stop-AGOwnedProcess {param($Process,$TimeoutMs,$ForceReason)$script:kills++;return $false}
 $script:layoutEditorProcess=$process;$script:layoutEditorStartedAt=(Get-Date).AddSeconds(-40)
 $script:layoutEditorHasShownWindow=$false
 Complete-DisplayLayoutEditor

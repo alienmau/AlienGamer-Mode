@@ -13,17 +13,14 @@ $ErrorActionPreference = 'SilentlyContinue'
 $dataRoot = Join-Path $env:LOCALAPPDATA 'AlienGamerMode'
 $appRoot = Join-Path $env:ProgramData 'AlienGamerMode\App'
 $legacyAppRoot = Join-Path $dataRoot 'App'
-$rainmeter = "$env:ProgramFiles\Rainmeter\Rainmeter.exe"
-if (Test-Path $rainmeter) { & $rainmeter '!DeactivateConfig' 'AlienGamerMode' }
-'stop' | Set-Content -LiteralPath (Join-Path $dataRoot 'stop-hwinfo.signal') -Encoding ASCII
-Start-Sleep -Milliseconds 700
-Stop-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO'
-Stop-Process -Name HWiNFO64 -Force
-Unregister-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO' -Confirm:$false
+Import-Module (Join-Path $PSScriptRoot 'AlienGamer.Process.psm1') -Force -ErrorAction Stop
+Stop-AGInstallationWorkers $appRoot $dataRoot
+if (!(Stop-AGSensorTask $appRoot $dataRoot)) { throw 'The owned sensor task did not exit. Uninstall was paused.' }
+if (Get-AGSensorTask $appRoot) {
+    Unregister-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO' -TaskPath '\' -Confirm:$false -ErrorAction Stop
+}
+Disable-AGRainmeterViews $dataRoot
 Get-NetFirewallRule -DisplayName 'AlienGamer Mode Mobile LAN' | Remove-NetFirewallRule
-$pidFile = Join-Path $dataRoot 'bridge.pid'
-if (Test-Path $pidFile) { Stop-Process -Id ([int](Get-Content $pidFile -Raw)) -Force }
-Get-CimInstance Win32_Process | Where-Object { $_.Name -match 'powershell' -and $_.CommandLine -like '*AlienGamerModeAgent.ps1*' } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force }
 $desktopLink = Join-Path ([Environment]::GetFolderPath('Desktop')) 'Activar AlienGamer Mode.lnk'
 $startFolder = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\AlienGamer Mode'
 $startupLink = Join-Path $env:APPDATA 'Microsoft\Windows\Start Menu\Programs\Startup\AlienGamer Mode.lnk'

@@ -45,6 +45,7 @@ if (-not $createdNew) {
     $stopEvent.Dispose()
     exit 0
 }
+$exitEvent = [Threading.EventWaitHandle]::new($false, [Threading.EventResetMode]::AutoReset, "${instancePrefix}.Exit.$PID")
 if (-not (Test-Path $dataRoot)) { New-Item -ItemType Directory -Path $dataRoot -Force | Out-Null }
 $recoveryVersion = try { [IO.File]::ReadAllText((Join-Path $appRoot 'product-version.txt')).Trim() } catch { '' }
 $script:recoverySession = Start-AGRecoverySession -Directory $dataRoot -Version $recoveryVersion -PlannedRestart:$ResumeSession
@@ -99,11 +100,6 @@ function Initialize-MultiDisplayConfiguration {
 
 Initialize-MultiDisplayConfiguration
 
-function Read-AgentState {
-    if (-not (Test-Path $statePath)) { return [pscustomobject]@{} }
-    try { return Get-Content $statePath -Raw | ConvertFrom-Json } catch { return [pscustomobject]@{} }
-}
-
 function Save-AgentState($State) { $State | ConvertTo-Json -Depth 5 | Set-Content -LiteralPath $statePath -Encoding UTF8 }
 
 function Get-ConfiguredLanguage {
@@ -135,34 +131,26 @@ function Test-StopRequest {
 }
 
 function Wait-SharedMemory([int]$Seconds) {
-    $deadline = [DateTime]::UtcNow.AddSeconds($Seconds)
-    while ([DateTime]::UtcNow -lt $deadline) {
-        $map = $null
-        try {
-            $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('Global\HWiNFO_SENS_SM2', [IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)
-            return $true
-        } catch { Start-Sleep -Milliseconds 300 } finally { if ($map) { $map.Dispose() } }
-    }
-    return $false
+    Wait-AGSensorMemory ($Seconds * 1000)
 }
 
 function Stop-Bridge {
-    $pidFile = Join-Path $dataRoot 'bridge.pid'
-    if (Test-Path $pidFile) {
-        try { Stop-Process -Id ([int](Get-Content $pidFile -Raw)) -Force -ErrorAction SilentlyContinue } catch { }
-        Remove-Item $pidFile -Force -ErrorAction SilentlyContinue
-    }
+    if (!(Stop-AGBridge $appRoot $dataRoot)) { throw 'The AlienGamer bridge did not exit.' }
 }
 
 function Stop-OwnedHWiNFOTask {
-    'stop' | Set-Content -LiteralPath $hwinfoStopSignal -Encoding ASCII
-    $deadline = [DateTime]::UtcNow.AddSeconds(5)
-    while ((Get-Process HWiNFO64 -ErrorAction SilentlyContinue) -and [DateTime]::UtcNow -lt $deadline) { Start-Sleep -Milliseconds 250 }
-    Stop-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO' -ErrorAction SilentlyContinue
+    if (!(Stop-AGSensorTask $appRoot $dataRoot)) { Write-AgentLog 'La tarea de sensores no confirmó el cierre a tiempo.' }
+}
 
-    # La tarea puede morir antes que el HWiNFO elevado que inició.
-    Stop-Process -Name HWiNFO64 -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $hwinfoStopSignal -Force -ErrorAction SilentlyContinue
+function Stop-DirectSensor {
+    $sensor = $script:directSensor
+    if (!$sensor) { return }
+    if (!(Stop-AGOwnedProcess $sensor -CloseWindow -ForceReason 'The directly launched sensor can hide to the tray instead of exiting.')) {
+        Write-AgentLog 'El sensor propio no confirmó el cierre.'
+        return
+    }
+    $sensor.Dispose()
+    $script:directSensor = $null
 }
 
 function Get-SkinsPath {
@@ -179,13 +167,16 @@ function Test-MonitorActive {
     if (-not (Test-Path -LiteralPath $bridgePidPath)) { return $false }
     try {
         $bridgePid = [int](Get-Content -LiteralPath $bridgePidPath -Raw)
-        return $null -ne (Get-Process -Id $bridgePid -ErrorAction SilentlyContinue)
+        if ($script:verifiedBridge -and $script:verifiedBridge.Id -eq $bridgePid -and !$script:verifiedBridge.HasExited) { return $true }
+        if ($script:verifiedBridge) { $script:verifiedBridge.Dispose() }
+        $script:verifiedBridge = Get-AGBridgeProcess $appRoot $dataRoot
+        return $null -ne $script:verifiedBridge
     } catch { return $false }
 }
 
 function Get-DisplayManifest {
     if(-not(Test-Path -LiteralPath $displayManifestPath)){return @()}
-    try{return @(Get-Content -LiteralPath $displayManifestPath -Raw|ConvertFrom-Json|Where-Object {$_ -and $_.configName})}catch{return @()}
+    try{return @(Get-Content -LiteralPath $displayManifestPath -Raw|ConvertFrom-Json|Where-Object {$_.configName -match '\AAlienGamerMode\\Views\\[a-zA-Z0-9_-]+\z'})}catch{return @()}
 }
 
 function Get-ActiveRainmeterConfigs {
@@ -415,8 +406,7 @@ function Complete-DisplayLayoutEditor {
             # Startup-only watchdog: Save/Cancel closes the window before exit.
             if(-not$script:layoutEditorHasShownWindow -and $script:layoutEditorStartedAt -and ((Get-Date)-$script:layoutEditorStartedAt).TotalSeconds -gt 12 -and $process.MainWindowHandle -eq 0){
                 Write-AgentLog 'El editor multidisplay no publico una ventana; se libero el menu para reintentar.'
-                Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
-                if(-not$process.WaitForExit(2000)){
+                if (!(Stop-AGOwnedProcess $process -TimeoutMs 0 -ForceReason 'The owned layout editor never opened a window during startup.')) {
                     Write-AgentDiagnostic 'EDITOR startup termination still pending; retrying next tick.'
                     return
                 }
@@ -631,9 +621,8 @@ function Start-Monitor {
     if (Test-MonitorActive) { Update-TrayMenuState; return }
     $script:starting = $true
     $loading = Show-Loading (T 'dialog.preparing')
-    $ownedHWiNFO = $false
     $ownedHWiNFOTask = $false
-    $ownedRainmeter = $false
+    $bridgeProcess = $null
     try {
         if (-not (Test-Path $configPath)) { throw (T 'dialog.missingConfig') }
         if (-not (Test-Path $hwinfo)) { throw (T 'dialog.missingHWiNFO') }
@@ -641,14 +630,25 @@ function Start-Monitor {
         $hasDesktopViews=@(Get-AGDisplayViews -Config $startupConfig|Where-Object enabled).Count -gt 0
         if ($hasDesktopViews -and -not (Test-Path $rainmeter)) { throw (T 'dialog.missingRainmeter') }
         if (-not (Get-Process HWiNFO64 -ErrorAction SilentlyContinue)) {
-            if (Get-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO' -ErrorAction SilentlyContinue) {
+            if (Get-AGSensorTask $appRoot) {
                 Remove-Item -LiteralPath $hwinfoStopSignal -Force -ErrorAction SilentlyContinue
-                Start-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO'
+                Start-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO' -TaskPath '\'
                 $ownedHWiNFOTask = $true
             } else {
-                Start-Process -FilePath $hwinfo -WindowStyle Minimized | Out-Null
+                # Without the task, preserve ShellExecute so Windows can launch an elevated sensor.
+                $launchTime = [DateTime]::UtcNow
+                $sensor = Start-Process -FilePath $hwinfo -WindowStyle Minimized -PassThru
+                if ($sensor) {
+                    try {
+                        if (!$sensor.HasExited -and $sensor.StartTime.ToUniversalTime() -ge $launchTime) {
+                            $null = $sensor.Handle
+                            if ($script:directSensor) { $script:directSensor.Dispose() }
+                            $script:directSensor = $sensor
+                            $sensor = $null
+                        }
+                    } finally { if ($sensor) { $sensor.Dispose() } }
+                }
             }
-            $ownedHWiNFO = $true
         }
         if (-not (Wait-SharedMemory 30)) { throw (T 'dialog.sharedMemory') }
 
@@ -662,19 +662,19 @@ function Start-Monitor {
 
         Stop-Bridge
         $bridgeArgs = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$(Join-Path $appRoot 'AlienGamerBridge.ps1')`" -ProfilePath `"$profilePath`" -StateDirectory `"$dataRoot`""
-        Start-AGHiddenProcess -FilePath powershell.exe -ArgumentList $bridgeArgs | Out-Null
+        $bridgeProcess = Start-AGHiddenProcess -FilePath powershell.exe -ArgumentList $bridgeArgs -PassThru
         $deadline = [DateTime]::UtcNow.AddSeconds(8)
         do {
             try { $health = Invoke-RestMethod -Uri "http://127.0.0.1:$($profile.bridgePort)/health" -TimeoutSec 1 } catch { $health = $null }
-            if ($health.ok) { break }
+            $ready = $health.ok -and ((Get-Content -LiteralPath (Join-Path $dataRoot 'bridge.pid') -Raw -ErrorAction SilentlyContinue) -as [int] -eq $bridgeProcess.Id) -and !$bridgeProcess.HasExited
+            if ($ready -or $bridgeProcess.HasExited) { break }
             Start-Sleep -Milliseconds 250
         } while ([DateTime]::UtcNow -lt $deadline)
-        if (-not $health.ok) { throw (T 'dialog.bridgeError') }
+        if (-not $ready) { throw (T 'dialog.bridgeError') }
         Invoke-RecorderCommand '-StartBuffer'
 
         if ($hasDesktopViews -and -not (Get-Process Rainmeter -ErrorAction SilentlyContinue)) {
             Start-Process -FilePath $rainmeter | Out-Null
-            $ownedRainmeter = $true
             Start-Sleep -Seconds 2
         }
         if($hasDesktopViews){foreach ($name in @('illustro\Clock','illustro\Disk','illustro\System','illustro\Welcome','HWiNFO')) { & $rainmeter '!DeactivateConfig' $name }}
@@ -685,7 +685,7 @@ function Start-Monitor {
         $script:lastRecordingVisual = $null
         Start-Sleep -Milliseconds 350
         Ensure-MonitorPosition
-        Save-AgentState ([ordered]@{ active=$true; ownedHWiNFO=$ownedHWiNFO; ownedHWiNFOTask=$ownedHWiNFOTask; ownedRainmeter=$ownedRainmeter; activatedAt=(Get-Date).ToString('o') })
+        Save-AgentState ([ordered]@{ active=$true; activatedAt=(Get-Date).ToString('o') })
         Write-AgentLog "Monitor activado en $(@(Get-DisplayManifest).Count) pantalla(s); $(@($profile.cores).Count) procesadores lógicos monitorizados."
         $script:tray.Text = T 'tray.active'
         Update-TrayMenuState
@@ -693,13 +693,13 @@ function Start-Monitor {
     } catch {
         $script:lastSupportFailure = 'MonitorStart'
         Write-AgentLog "ERROR: $($_.Exception.Message)"
-        Stop-Bridge
+        try { Stop-Bridge } catch { Write-AgentLog $_.Exception.Message }
         if ($ownedHWiNFOTask) {
             Stop-OwnedHWiNFOTask
         }
-        elseif ($ownedHWiNFO) { Stop-Process -Name HWiNFO64 -Force -ErrorAction SilentlyContinue }
+        else { Stop-DirectSensor }
         (Show-AGMessage -Text $_.Exception.Message -Icon Error -English:($script:language -eq 'en-US')) | Out-Null
-    } finally { $loading.Close(); $loading.Dispose(); $script:starting = $false }
+    } finally { if ($bridgeProcess) { $bridgeProcess.Dispose() }; $loading.Close(); $loading.Dispose(); $script:starting = $false }
 }
 
 function Watch-TimerAlarm {
@@ -730,25 +730,13 @@ function Stop-Monitor {
     if ($script:stopping) { return }
     $script:stopping = $true
     try {
-        $state = Read-AgentState
-        if ((Get-RecordingStatus) -eq 'recording') {
-            Invoke-RecordingToggle
-            Start-Sleep -Milliseconds 250
-        }
+        [void](Stop-AGRecorderWorker $appRoot $dataRoot -RequestOnly)
         if (Test-Path $rainmeter) { Deactivate-DisplaySkins }
         Invoke-RecorderCommand '-StopBuffer'
         Stop-Bridge
-        $sensorTask = Get-ScheduledTask -TaskName 'AlienGamerMode-HWiNFO' -ErrorAction SilentlyContinue
-        if ($state.ownedHWiNFOTask -or ($sensorTask -and $sensorTask.State -eq 'Running')) {
-            Stop-OwnedHWiNFOTask
-        }
-        elseif ($state.ownedHWiNFO) { Stop-Process -Name HWiNFO64 -Force -ErrorAction SilentlyContinue }
-        # El indicador de propiedad puede quedar obsoleto tras un cierre inesperado.
-        Stop-Process -Name HWiNFO64 -Force -ErrorAction SilentlyContinue
-        # AlienGamer Mode usa Rainmeter como su proceso de presentación. OFF
-        # debe cerrar el conjunto completo aun si una ejecución anterior dejó
-        # el indicador de propiedad obsoleto al cerrarse su consola.
-        Stop-Process -Name Rainmeter -Force -ErrorAction SilentlyContinue
+        Stop-OwnedHWiNFOTask
+        Stop-DirectSensor
+        # Rainmeter is a shared host; deactivating our configs is the cooperative close.
         Save-AgentState ([ordered]@{active=$false; stoppedAt=(Get-Date).ToString('o')})
         $script:tray.Text = T 'tray.stopped'
         Write-AgentLog 'Monitor detenido.'
@@ -855,6 +843,12 @@ $eventTimer.Interval = 500
 $eventTimer.Add_Tick({
     try{
         Complete-DisplayLayoutEditor
+        if ($exitEvent.WaitOne(0)) {
+            Stop-Monitor
+            $tray.Visible=$false
+            [Windows.Forms.Application]::Exit()
+            return
+        }
         if ($activateEvent.WaitOne(0)) { Start-Monitor }
         if ($stopEvent.WaitOne(0) -or (Test-StopRequest)) { Stop-Monitor }
         Watch-PowerLine
@@ -897,5 +891,8 @@ if ($recoveryTimer) { $recoveryTimer.Dispose() }
 $tray.Dispose()
 $activateEvent.Dispose()
 $stopEvent.Dispose()
+$exitEvent.Dispose()
+if ($script:verifiedBridge) { $script:verifiedBridge.Dispose() }
+if ($script:directSensor) { $script:directSensor.Dispose() }
 $mutex.ReleaseMutex()
 $mutex.Dispose()

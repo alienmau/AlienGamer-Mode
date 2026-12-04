@@ -130,6 +130,27 @@ if ($coreMappings.Count -eq 0) {
 
 # Validación previa a la visualización. Una asociación ambigua o incoherente se
 # invalida para que el puente entregue N/D (-1), nunca un falso positivo.
+if ([int]$discovery.cpu.physicalCores -gt 0 -and $discovery.cpu.physicalCores -eq $discovery.cpu.logicalProcessors) {
+    $usageByKey = @{}
+    foreach ($reading in $coreCandidates) { $usageByKey[[string]$reading.Key] = $reading }
+    $limitsByName = @{}
+    foreach ($reading in $inventory) {
+        if ($reading.Unit -in 'Yes/No','Sí/No','bool' -and $reading.Sensor -match '^CPU \[#\d+\]: .+: DTS$' -and
+            $reading.Label -match '^(?:[PE]-)?Core \d+ Power Limit Exceeded$') {
+            $identity = "$($reading.Sensor)|$($reading.Label)"
+            if ($limitsByName.ContainsKey($identity)) { $limitsByName[$identity] = $null }
+            else { $limitsByName[$identity] = $reading }
+        }
+    }
+    foreach ($core in $coreMappings) {
+        $usage = $usageByKey[[string]$core.key]
+        if ($usage.Sensor -match '^CPU \[#\d+\]: .+$' -and $usage.Label -match '^(?<core>(?:[PE]-)?Core (?<index>\d+)) Usage$' -and
+            [int]$Matches.index -eq $core.logicalIndex) {
+            $limit = $limitsByName["$($usage.Sensor): DTS|$($Matches.core) Power Limit Exceeded"]
+            if ($limit) { $core | Add-Member -NotePropertyName powerLimit -NotePropertyValue (To-Mapping $limit) }
+        }
+    }
+}
 $validationIssues = New-Object 'System.Collections.Generic.List[string]'
 function Invalidate-Mapping([string]$Name, [string]$Reason) {
     $maps[$Name] = To-Mapping $null

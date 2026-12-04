@@ -1,5 +1,18 @@
 # Historial de cambios
 
+## 1.9.5 — 2026-12-04
+
+[Notas ES/EN · Release notes](docs/RELEASE-1.9.5.md)
+
+- Rainmeter muestra «Lím. potencia» en el anillo de temperatura de CPU o GPU mientras ese componente reporta un límite de potencia.
+- Rainmeter shows “Power limit” in the CPU or GPU temperature ring while that component reports an active power limit.
+- En «Procesadores / carga», Rainmeter resalta en ámbar los anillos de los núcleos que reportan un límite de potencia.
+- In the processor load panel, Rainmeter highlights cores that report an active power limit with an amber glow.
+- El cierre valida la identidad y propiedad de los procesos, conserva las aplicaciones compartidas y da prioridad a la salida cooperativa del puente y del host de sensores.
+- Shutdown verifies process identity and ownership, preserves shared applications, and prioritizes graceful exit for the bridge and sensor host.
+- El instalador comprueba la memoria compartida de HWiNFO antes de modificar la instalación anterior. También se corrige el arranque del host elevado de sensores.
+- Setup checks HWiNFO shared memory before modifying the previous installation and fixes elevated sensor-host startup.
+
 ## 1.9.4 — 2026-11-30
 
 [Notas ES/EN · Release notes](docs/RELEASE-1.9.4.md)

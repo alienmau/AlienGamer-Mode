@@ -48,9 +48,9 @@ function Get-SectionModule([string]$SectionName) {
     if($SectionName -match '^(?:Block_RAM|Tab_RAM|Outline_RAM|BG2_RAM|MeterTempGroup|Ring_MeasureRAM|Value_MeasureRAM|Label_MeasureRAM)$'){return 'ram'}
     if($SectionName -match '^(?:Block_VRAM|Tab_VRAM|Outline_VRAM|MeterVRAMGroup|Ring_VRAM|Value_VRAM|Label_VRAM)$'){return 'vram'}
     if($SectionName -match '^(?:Block_USE|Tab_USE|Outline_(?:GPUUSE|CPUUSE)|BG2_(?:GPUUSE|CPUUSE)|MeterUseGroup|Ring_(?:GPU_USE|CPU_USE)|Value_(?:GPU_USE|CPU_USE)|Label_(?:GPU_USE|CPU_USE))$'){return 'system'}
-    if($SectionName -match '^(?:Block_TEMP|Tab_TEMP|Outline_(?:SSD|GPU|CPU|MAX)|BG2_(?:SSD|GPU|CPU|MAX)|MeterTempGroup3|Ring_(?:GPU_TEMP|CPU_TEMP|SSD_TEMP|CORE_MAX)|Value_(?:GPU_TEMP|CPU_TEMP|SSD_TEMP|CORE_MAX)|Label_(?:GPU_TEMP|CPU_TEMP|SSD_TEMP|CORE_MAX))$'){return 'temperatures'}
+    if($SectionName -match '^(?:Block_TEMP|Tab_TEMP|Outline_(?:SSD|GPU|CPU|MAX)|BG2_(?:SSD|GPU|CPU|MAX)|MeterTempGroup3|(?:Ring|Value|Label)_(?:GPU_TEMP|CPU_TEMP|SSD_TEMP|CORE_MAX)|PowerLimit_(?:CPU|GPU))$'){return 'temperatures'}
     if($SectionName -match '^(?:GameStatusBackground|FPSLabel|FPSValue|FrameTimeLabel|FrameTimeValue|FrameTimeStatus|FrameTimeHelpCircle|FrameTimeHelpText|AlertCPUText|AlertGPUText|AlertPowerText|AlertCPUBackground|AlertGPUBackground|AlertPowerBackground|AlertCPUActive|AlertGPUActive|AlertPowerActive)$'){return 'performance'}
-    if($SectionName -match '^(?:Block_CORES|Tab_CORES|MeterCoresTitle|MeterCoresLegend|Outline_CORE\d+|Ring_CORETEMP\d+|Value_CORETEMP\d+|Label_CORETEMP\d+)$'){return 'processors'}
+    if($SectionName -match '^(?:Block_CORES|Tab_CORES|MeterCoresTitle|MeterCoresLegend|(?:CorePowerGlow|Outline_CORE|Ring_CORETEMP|Value_CORETEMP|Label_CORETEMP)\d+)$'){return 'processors'}
     return $null
 }
 function Get-ModuleMatrix([string]$Name) {
@@ -155,6 +155,8 @@ function Set-MeterTooltip([string]$Section,[string]$Value) {
 }
 Set-MeterText 'MeterUseGroup' ([string]$ui.skin.systemUse)
 Set-MeterText 'MeterTempGroup3' ([string]$ui.skin.temperatures)
+Set-MeterText 'PowerLimit_CPU' ([string]$ui.skin.powerLimit)
+Set-MeterText 'PowerLimit_GPU' ([string]$ui.skin.powerLimit)
 Set-MeterText 'MeterCoresTitle' ([string]$ui.skin.processorsLoad)
 Set-MeterText 'FrameTimeStatus' ([string]$ui.skin.notAvailable)
 Set-MeterText 'MeterRecordLabel' ([string]$ui.skin.recordEvent)
@@ -208,7 +210,20 @@ DynamicVariables=1
 $text = $text.Replace(';__PARTICLE_METERS__', $particleMeters.ToString().TrimEnd())
 
 $coreCount = @($profile.cores).Count
+$hasCorePower = @($profile.cores | Where-Object { $_.powerLimit.available }).Count -gt 0
 $totalFields = 14 + $coreCount
+if ($hasCorePower) {
+    $totalFields += $coreCount
+    $text = $text.Replace("URL=http://127.0.0.1:$bridgePort/`n", "URL=http://127.0.0.1:$bridgePort/skin/core-power`n")
+    $text = $text.Replace("[Variables]`n", "[Variables]`nCorePowerData=0`n")
+    $text = $text.Replace("Timeout=3`n", @"
+Timeout=3
+FinishAction=[!SetVariable CorePowerData 1]
+OnConnectErrorAction=[!SetVariable CorePowerData 0]
+OnRegExpErrorAction=[!SetVariable CorePowerData 0]
+
+"@)
+}
 $capture = '(-?[0-9]+(?:\.[0-9]+)?)'
 $regexp = '(?si)^' + ((1..$totalFields | ForEach-Object { $capture }) -join '\|') + '$'
 $text = [regex]::Replace($text, '(?m)^RegExp=.*$', ('RegExp=' + $regexp), 1)
@@ -275,6 +290,30 @@ if ($coreCount -gt 0) {
         $prefix = if ($core.type -eq 'performance') { 'P-CORE' } elseif ($core.type -eq 'efficiency') { 'E-CORE' } else { 'CORE' }
         $index = [int]$core.logicalIndex
         $stringIndex = 7 + $i
+        if ($hasCorePower -and $core.powerLimit.available) {
+            $limitIndex = 15 + $coreCount + $i
+            $center = [Math]::Round($size / 2)
+            [void]$generated.AppendLine(@"
+
+[COREPOWER$i]
+Measure=WebParser
+URL=[HWiNFO_BRIDGE]
+StringIndex=$limitIndex
+MinValue=0
+MaxValue=1
+
+[CorePowerGlow$i]
+Meter=Shape
+X=$x
+Y=$y
+Shape=Ellipse $center,$center,$radius,$radius | Fill Color 0,0,0,0 | StrokeWidth 18 | Stroke Color 255,176,32,32
+Shape2=Ellipse $center,$center,$radius,$radius | Fill Color 0,0,0,0 | StrokeWidth 11 | Stroke Color 255,176,32,110
+Hidden=((#CorePowerData# <> 1) || ([COREPOWER$i] <> 1))
+ToolTipText=$($ui.skin.powerLimit)
+DynamicVariables=1
+UpdateDivider=10
+"@)
+        }
         [void]$generated.AppendLine(@"
 
 [COREUSE$i]
@@ -349,7 +388,7 @@ AntiAlias=1
 }
 
 # Mark optional visual modules before applying the common responsive transform.
-$processorMeters = '^(?:Block_CORES|Tab_CORES|MeterCoresTitle|MeterCoresLegend|Outline_CORE\d+|Ring_CORETEMP\d+|Value_CORETEMP\d+|Label_CORETEMP\d+)$'
+$processorMeters = '^(?:Block_CORES|Tab_CORES|MeterCoresTitle|MeterCoresLegend|(?:CorePowerGlow|Outline_CORE|Ring_CORETEMP|Value_CORETEMP|Label_CORETEMP)\d+)$'
 $performanceMeters = '^(?:GameStatusBackground|FPSLabel|FPSValue|FrameTimeLabel|FrameTimeValue|FrameTimeStatus|FrameTimeHelpCircle|FrameTimeHelpText|AlertCPUText|AlertGPUText|AlertPowerText|AlertCPUBackground|AlertGPUBackground|AlertPowerBackground|AlertCPUActive|AlertGPUActive|AlertPowerActive)$'
 $clockMeters = '^(?:ClockDigit[1-6]|ClockColons)$'
 $compactDx = -315

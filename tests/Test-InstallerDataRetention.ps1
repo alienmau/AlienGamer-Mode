@@ -11,7 +11,7 @@ foreach($name in $retained){
     [IO.File]::WriteAllText($path,('fixture only: '+$name))
     $hashes[$name]=(Get-FileHash -LiteralPath $path).Hash
 }
-$source=Get-Content (Join-Path $root 'installer\Install-AlienGamerMode.ps1') -Raw
+$source=Get-Content (Join-Path $root 'installer\Install-AlienGamerMode.ps1') -Raw -Encoding UTF8
 $cleanup=[regex]::Match($source,'(?s)        foreach\(\$generatedPath in @\(.*?\)\)\{Remove-Item -LiteralPath \$generatedPath.*?\}')
 if(-not$cleanup.Success){throw 'Installer cleanup boundary changed; review required.'}
 # Validate every recursive-delete target before executing the real cleanup block.
@@ -39,3 +39,28 @@ if([IO.File]::ReadAllText($backup)-ne'fixture countdown'){throw 'Timer reset los
 foreach($name in $retained){if((Get-FileHash -LiteralPath (Join-Path $dataRoot $name)).Hash-ne$hashes[$name]){throw ('Upgrade changed retained file: '+$name)}}
 foreach($target in $targets){if(Test-Path -LiteralPath (Join-Path $dataRoot $target.Groups[1].Value)){throw 'Generated file was not cleaned.'}}
 'PASS: actual installer cleanup preserves TLS identity/public certificate, alarm preferences/custom sound, recordings and reports; timer reset has backup. Fixture only, no system install.'
+
+# Exercise the real maintenance entry point with a running sensor that cannot share memory.
+$parseErrors = $null
+$installerAst = [Management.Automation.Language.Parser]::ParseInput($source, [ref]$null, [ref]$parseErrors)
+if ($parseErrors.Count) { throw ('Could not parse installer for the HWiNFO preflight regression: '+(($parseErrors | ForEach-Object { "$($_.Extent.StartLineNumber): $($_.Message)" }) -join ', ')) }
+foreach ($name in 'Get-ReusableHWiNFO','Backup-And-RemovePreviousEditions') {
+    $definition = $installerAst.Find({param($node) $node -is [Management.Automation.Language.FunctionDefinitionAst] -and $node.Name -eq $name}, $true)
+    if (!$definition) { throw "Missing installer function: $name" }
+    . ([scriptblock]::Create($definition.Extent.Text))
+}
+$installRoot = Join-Path $fixtureRoot 'old-installation'
+New-Item -ItemType Directory -Path $installRoot | Out-Null
+$marker = Join-Path $installRoot 'product-version.txt'
+[IO.File]::WriteAllText($marker, '1.9.4')
+function Get-Process { [CmdletBinding()]param([string]$Name) if ($Name -eq 'HWiNFO64') { [pscustomobject]@{Name=$Name} } }
+function Wait-AGSensorMemory([int]$TimeoutMs) { return $false }
+function T([string]$Key) { return $Key }
+function Get-RainmeterSkinRoot { return (Join-Path $fixtureRoot 'skins') }
+function Get-ScheduledTask { throw 'Installer reached scheduler before checking memory.' }
+function Stop-AGInstallationWorkers { throw 'Installer attempted to stop workers before checking memory.' }
+$reason = try { Backup-And-RemovePreviousEditions | Out-Null; 'unexpected success' } catch { $_.Exception.Message }
+if ($reason -ne 'installer.externalSensorMemory' -or ![IO.File]::Exists($marker) -or [IO.File]::ReadAllText($marker) -ne '1.9.4') {
+    throw "HWiNFO preflight failed to protect the existing installation ($reason)."
+}
+'PASS: running HWiNFO without shared memory blocks maintenance before the scheduler or installed files are touched.'

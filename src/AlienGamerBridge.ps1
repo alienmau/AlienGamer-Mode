@@ -21,7 +21,6 @@ $logFile = Join-Path $StateDirectory 'bridge.log'
 $configFile = Join-Path $StateDirectory 'AlienGamerMode.json'
 [void](Invoke-AGSharedTimer -Directory $StateDirectory)
 $mobileEndpointFile = Join-Path $StateDirectory 'mobile-endpoint.json'
-$PID | Set-Content -LiteralPath $pidFile -Encoding ASCII
 
 function Get-ReadingValue([hashtable]$ByKey, $Mapping, [double]$Unavailable) {
     if (-not $Mapping -or -not $Mapping.available -or -not $Mapping.key -or -not $ByKey.ContainsKey([string]$Mapping.key)) { return $Unavailable }
@@ -61,7 +60,16 @@ function Get-AlienGamerStatus {
     foreach ($core in @($profile.cores)) {
         $value = if ($byKey.ContainsKey([string]$core.key)) { [double]$byKey[[string]$core.key].Value } else { $missing }
         $value = Limit-Reading $value 0 100 $missing
-        $coreValues += [ordered]@{ logicalIndex=[int]$core.logicalIndex; type=[string]$core.type; value=$value; available=($value -ne $missing) }
+        $power = $missing
+        $mapping = $core.powerLimit
+        if ($mapping -and $mapping.available -and $mapping.key) {
+            $reading = $byKey[[string]$mapping.key]
+            if ($reading -and $reading.Sensor -ceq $mapping.sensor -and $reading.Label -ceq $mapping.label -and
+                $reading.Unit -ceq $mapping.unit -and $reading.Value -in 0,1) {
+                $power = [double]$reading.Value
+            }
+        }
+        $coreValues += [ordered]@{ logicalIndex=[int]$core.logicalIndex; type=[string]$core.type; value=$value; available=($value -ne $missing); powerLimit=$power }
     }
     $m = $profile.mappings
     $gpuTemperature = Limit-Reading (Get-ReadingValue $byKey $m.gpuTemperature $missing) -20 150 $missing
@@ -106,11 +114,14 @@ function Get-AlienGamerStatus {
     return (Copy-AGSensorStatus $result)
 }
 
-function ConvertTo-Pipe($Status) {
+function ConvertTo-Pipe($Status, [switch]$IncludeCorePower) {
     $values = New-Object 'System.Collections.Generic.List[double]'
     foreach ($name in @('gpuTemperature','gpuUsage','cpuTemperature','cpuUsage','storageTemperature','coreMaximumTemperature')) { $values.Add([double]$Status[$name]) }
     foreach ($core in @($Status.cores)) { $values.Add([double]$core.value) }
     foreach ($name in @('vramUsed','vramFree','fps','frameTime','cpuThermal','gpuThermal','cpuPower','gpuPower')) { $values.Add([double]$Status[$name]) }
+    if ($IncludeCorePower) {
+        foreach ($core in @($Status.cores)) { $values.Add([double]$core.powerLimit) }
+    }
     # WebParser trata estos campos como texto, por lo que el redondeo debe
     # realizarse aquí. Un decimal evita desbordes en FPS, frame time y núcleos.
     return ($values | ForEach-Object { $_.ToString('0.0', $culture) }) -join '|'
@@ -245,10 +256,15 @@ function Update-MobileListener {
 }
 
 $listener = [Net.Sockets.TcpListener]::new([Net.IPAddress]::Loopback, $Port)
+$stopName = 'Local\AlienGamerMode.BridgeStop.'+$PID+'.'+(Get-Process -Id $PID).StartTime.ToUniversalTime().Ticks
+$stopEvent = [Threading.EventWaitHandle]::new($false,[Threading.EventResetMode]::ManualReset,$stopName)
+$registered = $false
 try {
     $listener.Start()
+    $PID | Set-Content -LiteralPath $pidFile -Encoding ASCII
+    $registered = $true
     "$(Get-Date -Format o) AlienGamer bridge listening on 127.0.0.1:$Port" | Set-Content -LiteralPath $logFile -Encoding UTF8
-    while ($true) {
+    while (!$stopEvent.WaitOne(0)) {
         $client = $null
         $reader = $null
         try {
@@ -333,6 +349,7 @@ try {
                 $status = Get-AlienGamerStatus
                 switch ($path) {
                     '/v2/status' { Send-Response $stream 200 'application/json' ($status | ConvertTo-Json -Depth 6 -Compress) }
+                    '/skin/core-power' { Send-Response $stream 200 'text/plain' (ConvertTo-Pipe $status -IncludeCorePower) }
                     '/health' { Send-Response $stream 200 'application/json' (([ordered]@{ok=$true; port=$Port; coreCount=@($status.cores).Count; timestamp=$status.timestamp}) | ConvertTo-Json -Compress) }
                     default { Send-Response $stream 200 'text/plain' (ConvertTo-Pipe $status) }
                 }
@@ -354,6 +371,8 @@ try {
 } finally {
     $listener.Stop()
     if($mobileListener){$mobileListener.Stop()}
-    Remove-Item -LiteralPath $mobileEndpointFile -Force -ErrorAction SilentlyContinue
-    Remove-Item -LiteralPath $pidFile -Force -ErrorAction SilentlyContinue
+    $stopEvent.Dispose()
+    if ($registered -and (Get-Content -LiteralPath $pidFile -Raw -ErrorAction SilentlyContinue) -as [int] -eq $PID) {
+        Remove-Item -LiteralPath $mobileEndpointFile,$pidFile -Force -ErrorAction SilentlyContinue
+    }
 }

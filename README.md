@@ -6,7 +6,7 @@
 
 AlienGamer Mode combina Rainmeter y HWiNFO para mostrar sensores, personalizar cada pantalla y registrar eventos de rendimiento. Trabaja localmente, sin telemetría, y no presenta sensores ausentes como valores reales de cero.
 
-**Versión estable** · [Descargar instalador](https://github.com/alienmau/AlienGamer-Mode/releases/latest) · [Notas de la versión](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
+**Versión estable 1.9.5** · [Descargar instalador](https://github.com/alienmau/AlienGamer-Mode/releases/latest) · [Notas de la versión](docs/RELEASE-1.9.5.md)
 
 [![Última versión](https://img.shields.io/github/v/release/alienmau/AlienGamer-Mode?style=for-the-badge&color=ff7a00)](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
 [![Descargas](https://img.shields.io/github/downloads/alienmau/AlienGamer-Mode/total?style=for-the-badge&color=22d3ee)](https://github.com/alienmau/AlienGamer-Mode/releases)
@@ -53,6 +53,7 @@ Capturas de las interfaces implementadas con datos de prueba, no maquetas ni sen
 - Consultar temperaturas de CPU, núcleo máximo, GPU y almacenamiento principal.
 - Seguir FPS y tiempo de cuadro con clasificación visual de fluidez.
 - Ver alertas térmicas y de límite de potencia cuando HWiNFO las proporciona.
+- Identificar qué componente reporta un límite con la leyenda «Lím. potencia» en CPU o GPU. En la vista de carga, un halo ámbar señala los núcleos afectados cuando HWiNFO ofrece una lectura individual compatible.
 - Mostrar un reloj digital tipo matriz y anillos con animaciones suavizadas.
 
 Las lecturas ausentes se ocultan o aparecen como `N/D`. La disponibilidad depende del hardware y de HWiNFO; no se inventan sensores ni velocidades de ventiladores.
@@ -200,3 +201,7 @@ No se envía telemetría. Los reportes pueden incluir nombres de procesos y hard
 Código propio bajo [licencia MIT](LICENSE); terceros conservan sus licencias y marcas. La fuente Dali no se incluye; la firma del autor se distribuye como imagen.
 
 Creado por **Alienmau**.
+
+## Desarrollo y continuidad entre hilos
+
+Para trabajar en este repositorio consulta la [guía del proyecto](PROJECT.md), el [estado actual y siguientes pasos](PROJECT-STATE.md), las [instrucciones de agentes](AGENTS.md) y el [índice de documentación](docs/INDEX.md). Los [instaladores locales](releases/README.md) tienen un catálogo separado; el historial de cambios permanece en Releases y CHANGELOG.

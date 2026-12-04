@@ -77,26 +77,22 @@ function Start-PreEventBuffer {
     try {
         if (Test-Path $BufferStatePath) {
             $existing = Get-Content $BufferStatePath -Raw | ConvertFrom-Json
-            if ($existing.WorkerPid -and (Get-Process -Id ([int]$existing.WorkerPid) -ErrorAction SilentlyContinue)) { return }
+            $worker = Get-AGOwnedScriptProcess -Id $existing.WorkerPid -ScriptPath $PSCommandPath -ArgumentPattern '^\s+-BufferWorker(?=\s|$)' -StartTicks $existing.WorkerStartTicks
+            if ($worker) { $worker.Dispose(); return }
         }
     } catch { }
     Remove-Item $BufferStopPath -Force -ErrorAction SilentlyContinue
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $args = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -BufferWorker -SampleIntervalMs $SampleIntervalMs -BridgeUrl `"$BridgeUrl`""
+    $args = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -BufferWorker -SampleIntervalMs $SampleIntervalMs -BridgeUrl `"$BridgeUrl`" -RuntimeDirectory `"$RuntimeRoot`""
     $process = Start-AGHiddenProcess -FilePath $powershell -ArgumentList $args -PassThru
-    [pscustomobject]@{ WorkerPid=$process.Id; StartedUtc=[DateTime]::UtcNow.ToString('o') } | ConvertTo-Json | Set-Content $BufferStatePath -Encoding UTF8
+    try {
+        [pscustomobject]@{ WorkerPid=$process.Id; WorkerStartTicks=[string]$process.StartTime.ToUniversalTime().Ticks; StartedUtc=[DateTime]::UtcNow.ToString('o') } | ConvertTo-Json | Set-Content $BufferStatePath -Encoding UTF8
+    } finally { $process.Dispose() }
 }
 
 function Stop-PreEventBuffer {
-    'STOP' | Set-Content $BufferStopPath -Encoding ASCII
-    Start-Sleep -Milliseconds 150
-    try {
-        if (Test-Path $BufferStatePath) {
-            $state = Get-Content $BufferStatePath -Raw | ConvertFrom-Json
-            if ($state.WorkerPid) { Stop-Process -Id ([int]$state.WorkerPid) -Force -ErrorAction SilentlyContinue }
-        }
-    } catch { }
-    Remove-Item $BufferStatePath,$BufferStopPath -Force -ErrorAction SilentlyContinue
+    if (!(Stop-AGRecorderWorker $PSScriptRoot $RuntimeRoot -Buffer)) { throw 'The AlienGamer pre-event buffer did not exit.' }
+    Remove-Item -LiteralPath $BufferStatePath,$BufferStopPath -Force -ErrorAction SilentlyContinue
 }
 
 function Add-IncidentMarker {
@@ -148,9 +144,12 @@ function Start-RecordingWorker {
     '[]' | Set-Content $markers -Encoding UTF8
 
     $powershell = "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe"
-    $args = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Worker -SessionId `"$id`" -SampleIntervalMs $SampleIntervalMs -BridgeUrl `"$BridgeUrl`" -RainmeterConfig `"$RainmeterConfig`""
+    $args = "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File `"$PSCommandPath`" -Worker -SessionId `"$id`" -SampleIntervalMs $SampleIntervalMs -BridgeUrl `"$BridgeUrl`" -RainmeterConfig `"$RainmeterConfig`" -RuntimeDirectory `"$RuntimeRoot`""
     $process = Start-AGHiddenProcess -FilePath $powershell -ArgumentList $args -PassThru
-    $state.WorkerPid = $process.Id
+    try {
+        $state.WorkerPid = $process.Id
+        $state | Add-Member NoteProperty WorkerStartTicks ([string]$process.StartTime.ToUniversalTime().Ticks)
+    } finally { $process.Dispose() }
     $state | ConvertTo-Json | Set-Content -LiteralPath $StatePath -Encoding UTF8
     Set-RainmeterRecordingState $true
 }
@@ -715,7 +714,10 @@ if($MarkIncident){if(Add-IncidentMarker){Add-Type -AssemblyName System.Windows.F
 
 if ($Toggle) {
     $state = Read-State
-    if ($state -and $state.WorkerPid -and (Get-Process -Id ([int]$state.WorkerPid) -ErrorAction SilentlyContinue)) {
+    $role = '^\s+-Worker\s+-SessionId\s+"?'+[regex]::Escape([string]$state.SessionId)+'"?(?=\s|$)'
+    $worker = if ($state.WorkerPid) { Get-AGOwnedScriptProcess -Id $state.WorkerPid -ScriptPath $PSCommandPath -ArgumentPattern $role -StartTicks $state.WorkerStartTicks }
+    if ($worker) {
+        $worker.Dispose()
         if ($state.Status -ne 'finalizing') { Stop-RecordingWorker }
     } else {
         Remove-Item -LiteralPath $StatePath,$StopPath -Force -ErrorAction SilentlyContinue
@@ -748,12 +750,20 @@ if ($Worker) {
             else { $sample | Export-Csv -LiteralPath $state.CsvPath -NoTypeInformation -Encoding UTF8 -Append }
             Start-Sleep -Milliseconds ([math]::Max(250,$SampleIntervalMs))
         }
+        # A shutdown request can arrive directly from the agent or maintenance.
+        $state = Read-State
+        if (!$state -or $state.SessionId -ne $SessionId) { return }
+        $state.Status = 'finalizing'
+        $state | ConvertTo-Json | Set-Content -LiteralPath $StatePath -Encoding UTF8
         Finish-Recording $state.CsvPath $state.MetadataPath $state.MarkerPath $startedAt $startProcesses
     } catch {
         Add-Type -AssemblyName System.Windows.Forms -ErrorAction SilentlyContinue
         (Show-AGMessage -Text "$(T 'recorder.failed')`n$($_.Exception.Message)`n`n$(T 'recorder.csvPreserved')`n$($state.CsvPath)" -Title 'AlienGamer Mode' -Buttons OK -Icon Error -English:($language-eq'en-US')) | Out-Null
     } finally {
-        Remove-Item -LiteralPath $StatePath,$StopPath -Force -ErrorAction SilentlyContinue
-        Set-RainmeterRecordingState $false
+        $current = Read-State
+        if ($current -and $current.SessionId -eq $SessionId) {
+            Remove-Item -LiteralPath $StatePath,$StopPath -Force -ErrorAction SilentlyContinue
+            Set-RainmeterRecordingState $false
+        }
     }
 }

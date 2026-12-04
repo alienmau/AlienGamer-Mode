@@ -6,7 +6,7 @@
 
 AlienGamer Mode combines Rainmeter and HWiNFO to display sensors, customize each screen and record performance events. It runs locally without telemetry and never presents missing sensors as real zero readings.
 
-**Stable release** · [Download installer](https://github.com/alienmau/AlienGamer-Mode/releases/latest) · [Release notes](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
+**Stable release 1.9.5** · [Download installer](https://github.com/alienmau/AlienGamer-Mode/releases/latest) · [Release notes](docs/RELEASE-1.9.5.md)
 
 [![Latest release](https://img.shields.io/github/v/release/alienmau/AlienGamer-Mode?style=for-the-badge&color=ff7a00)](https://github.com/alienmau/AlienGamer-Mode/releases/latest)
 [![Downloads](https://img.shields.io/github/downloads/alienmau/AlienGamer-Mode/total?style=for-the-badge&color=22d3ee)](https://github.com/alienmau/AlienGamer-Mode/releases)
@@ -53,6 +53,7 @@ Screenshots show implemented interfaces with test data, not mockups or real user
 - Track CPU, maximum-core, GPU and primary-storage temperatures.
 - Follow FPS and frame time with visual fluidity classifications.
 - See thermal and power-limit flags when supplied by HWiNFO.
+- Identify which component reports a limit with the “Power limit” caption on the CPU or GPU ring. The load panel adds an amber glow around affected cores when HWiNFO supplies compatible per-core readings.
 - Display a matrix-style clock and smoothly animated sensor rings.
 
 Missing readings are hidden or shown as `N/A`. Availability depends on hardware and HWiNFO; sensors and fan speeds are not fabricated.
@@ -200,3 +201,7 @@ No telemetry is sent. Reports can include process names and hardware details; re
 Original code uses the [MIT License](LICENSE); third parties retain their licenses and trademarks. The Dali font is not included; the author signature is distributed as an image.
 
 Created by **Alienmau**.
+
+## Development and continuity across threads
+
+Start with the [project guide](PROJECT.md), [current state and next steps](PROJECT-STATE.md), [agent instructions](AGENTS.md) and [documentation index](docs/INDEX.md). A separate [local installer catalog](releases/README.md) indexes build artifacts; version history remains in Releases and CHANGELOG. The maintainer's working context is documented in Spanish.

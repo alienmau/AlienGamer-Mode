@@ -1,10 +1,19 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Runtime.InteropServices;
 using System.Text;
 
 namespace AlienGamer.Runtime {
     public static class ProcessHost {
+        [DllImport("kernel32.dll", SetLastError=true)]
+        private static extern bool TerminateProcess(IntPtr process, uint exitCode);
+
+        public static bool TerminateOwned(Process process) {
+            // Use the retained handle, never reopen a numeric PID after validation.
+            return process.HasExited || TerminateProcess(process.Handle, 1);
+        }
+
         // A hidden window is not the same as preventing console allocation.
         // CREATE_NO_WINDOW also avoids creating a Windows Terminal tab.
         public static Process Start(string executable, string arguments, string errorPath) {

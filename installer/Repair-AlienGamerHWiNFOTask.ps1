@@ -10,6 +10,7 @@ if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administra
 
 $packageRoot = Split-Path -Parent $PSScriptRoot
 $sourceRoot = Join-Path $packageRoot 'src'
+Import-Module (Join-Path $sourceRoot 'AlienGamer.Process.psm1') -Force
 $assetRoot = Join-Path $packageRoot 'assets'
 $sourceLauncher = Join-Path $packageRoot 'src\Start-AlienGamerHWiNFO.ps1'
 $installRoot = Join-Path $env:ProgramData 'AlienGamerMode\App'
@@ -28,18 +29,23 @@ function Set-IniSetting([string]$Path,[string]$Key,[string]$Value) {
 }
 
 try {
+    $dataRoot = Join-Path $env:LOCALAPPDATA 'AlienGamerMode'
+    $registeredTask = Get-ScheduledTask -TaskName $taskName -TaskPath '\' -ErrorAction SilentlyContinue
+    if ($registeredTask -and !(Get-AGSensorTask $installRoot)) { throw 'The existing sensor task is not owned by this installation.' }
+    if (!(Stop-AGSensorTask $installRoot $dataRoot)) { throw 'The owned sensor task did not exit.' }
+    $externalHWiNFO = [bool](Get-Process HWiNFO64 -ErrorAction SilentlyContinue)
+    if ($externalHWiNFO -and !(Wait-AGSensorMemory 1000)) { throw 'Enable Shared Memory Support in the running HWiNFO and retry.' }
     if (-not (Test-Path -LiteralPath $installRoot)) { New-Item -ItemType Directory -Path $installRoot -Force | Out-Null }
     Copy-Item -Path (Join-Path $sourceRoot '*') -Destination $installRoot -Recurse -Force
     $installedAssets = Join-Path $installRoot 'assets'
     if (-not (Test-Path -LiteralPath $installedAssets)) { New-Item -ItemType Directory -Path $installedAssets -Force | Out-Null }
     Copy-Item -Path (Join-Path $assetRoot '*') -Destination $installedAssets -Recurse -Force
 
-    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    Stop-Process -Name HWiNFO64 -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 500
     $hwinfoIni = Join-Path $env:ProgramFiles 'HWiNFO64\HWiNFO64.INI'
-    foreach ($pair in @(@('SensorsOnly','1'),@('SensorsSM','1'),@('OpenSystemSummary','0'),@('OpenSensors','1'),@('MinimalizeMainWnd','1'),@('MinimalizeSensors','1'),@('ShowWelcomeAndProgress','0'),@('MinimalizeSensorsClose','1'))) {
-        Set-IniSetting $hwinfoIni $pair[0] $pair[1]
+    if (!$externalHWiNFO) {
+        foreach ($pair in @(@('SensorsOnly','1'),@('SensorsSM','1'),@('OpenSystemSummary','0'),@('OpenSensors','1'),@('MinimalizeMainWnd','1'),@('MinimalizeSensors','1'),@('ShowWelcomeAndProgress','0'),@('MinimalizeSensorsClose','1'))) {
+            Set-IniSetting $hwinfoIni $pair[0] $pair[1]
+        }
     }
 
     $hwinfoPath = Join-Path $env:ProgramFiles 'HWiNFO64\HWiNFO64.exe'
@@ -66,35 +72,16 @@ try {
     $taskExec.Arguments = ''
     [void]$taskFolder.RegisterTaskDefinition($taskName,$taskDefinition,6,$null,$null,3,$null)
 
-    Start-ScheduledTask -TaskName $taskName
-    $processDeadline = [DateTime]::UtcNow.AddSeconds(12)
-    do {
-        Start-Sleep -Milliseconds 250
-        $hwinfoProcess = Get-Process HWiNFO64 -ErrorAction SilentlyContinue
-    } while (-not $hwinfoProcess -and [DateTime]::UtcNow -lt $processDeadline)
-    if (-not $hwinfoProcess) {
-        $result = (Get-ScheduledTaskInfo -TaskName $taskName).LastTaskResult
-        throw ('HWiNFO no pudo iniciar (0x{0:X8}).' -f $result)
-    }
-
-    $sharedMemoryReady = $false
-    $memoryDeadline = [DateTime]::UtcNow.AddSeconds(20)
-    do {
-        $map = $null
+    if (!$externalHWiNFO) {
+        if (!(Get-AGSensorTask $installRoot)) { throw 'Could not verify the registered sensor task.' }
+        Remove-Item -LiteralPath (Join-Path $dataRoot 'stop-hwinfo.signal') -Force -ErrorAction SilentlyContinue
+        Start-ScheduledTask -TaskName $taskName -TaskPath '\'
         try {
-            $map = [IO.MemoryMappedFiles.MemoryMappedFile]::OpenExisting('Global\HWiNFO_SENS_SM2',[IO.MemoryMappedFiles.MemoryMappedFileRights]::Read)
-            $sharedMemoryReady = $true
-        } catch {
-            Start-Sleep -Milliseconds 300
+            if (!(Wait-AGSensorMemory 20000)) { throw 'HWiNFO inicio, pero no publico la memoria compartida de sensores.' }
         } finally {
-            if ($map) { $map.Dispose() }
+            if (!(Stop-AGSensorTask $installRoot $dataRoot)) { throw 'The owned sensor task did not exit.' }
         }
-    } while (-not $sharedMemoryReady -and [DateTime]::UtcNow -lt $memoryDeadline)
-    if (-not $sharedMemoryReady) { throw 'HWiNFO inicio, pero no publico la memoria compartida de sensores.' }
-
-    Stop-ScheduledTask -TaskName $taskName -ErrorAction SilentlyContinue
-    Stop-Process -Name HWiNFO64 -Force -ErrorAction SilentlyContinue
-    Start-Sleep -Milliseconds 600
+    }
 
     $launcher = Join-Path $installRoot 'AlienGamerModeLauncher.vbs'
     Start-Process "$env:SystemRoot\System32\wscript.exe" -WindowStyle Hidden -ArgumentList "//B //NoLogo `"$launcher`" activate"
